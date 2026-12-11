@@ -18,8 +18,15 @@ only memorised one sequence of moves will fail when the start changes.
 
 learning ablation (rstdp, rstdp_lamarck): the same winner also plays the STARTS games with R-STDP switched off, to see
 whether its learning actually helps (paired: same genome, with vs without learning).
+
+lifelong (rstdp, rstdp_lamarck): ONE network plays the 31 starts one after another and KEEPS what it learned from game
+to game (in the games above every game starts again from the genome). the order is shuffled once (LIFELONG_ORDER,
+always the same) so the hard starts are not all at the beginning or the end. compared start by start with the reset
+games, it shows whether learning keeps helping over a longer life, and whether later games go better than early ones.
+
+batch 3 (train_common.py) uses the same kinds: ann, snn, snn_potential, rstdp. stats.py tells the batches apart by seed.
 """
-import json, os, pickle, sys
+import json, os, pickle, random, sys
 import neat
 import numpy as np
 import gym_super_mario_bros
@@ -37,6 +44,7 @@ RSTDP_GENOME = {"rstdp", "rstdp_lamarck", "snn_potential"}     # trained with mo
 PLASTIC = {"rstdp", "rstdp_lamarck"}                           # learn while playing
 BY_POTENTIAL = {"rstdp", "rstdp_lamarck", "snn_potential"}     # button = most charged output (not argmax of spikes)
 STARTS = range(31)      # do-nothing frames before each robustness game (same as MAX_NOOP_START = 30 in train_rstdp.py)
+LIFELONG_ORDER = random.Random(0).sample(list(STARTS), len(STARTS))   # fixed shuffled order of the lifelong games
 NOOP = 0                # COMPLEX_MOVEMENT[0] = ['NOOP']
 
 
@@ -120,6 +128,18 @@ def main(kind, seed, log_dir, level="1-1"):
         res["starts_no_learning_completion_rate"] = float(np.mean(res["starts_no_learning"]["completed"]))
         res["starts_no_learning_mean_max_x"] = float(np.mean(res["starts_no_learning"]["max_x"]))
 
+        # lifelong: the same 31 starts, but ONE network that keeps its learned weights (and expected reward) from
+        # game to game. reset_state() only clears the neurons, spikes, traces and eligibility between games
+        life = new_net()
+        games_life = []
+        for n in LIFELONG_ORDER:
+            life.reset_state()
+            games_life.append(run_episode(life, level, by_potential=True, learn=True, noops=n))
+        res["lifelong"] = {"order": LIFELONG_ORDER, "completed": [g[0] for g in games_life],
+                           "max_x": [g[1] for g in games_life], "frames": [g[2] for g in games_life]}
+        res["lifelong_completion_rate"] = float(np.mean(res["lifelong"]["completed"]))
+        res["lifelong_mean_max_x"] = float(np.mean(res["lifelong"]["max_x"]))
+
     variants = {"default": em.DEFAULT,
                 "act5": em.Assumptions(act_cost_in_macs=5),
                 "act10": em.Assumptions(act_cost_in_macs=10),
@@ -162,7 +182,8 @@ def main(kind, seed, log_dir, level="1-1"):
           f"E={res['energy']['default']['total_pj']:.0f} pJ ({res['energy_per_frame_pj']['default']:.1f} pJ/frame) | "
           f"{len(games)} starts: completed {sum(res['starts']['completed'])}, mean max_x {res['starts_mean_max_x']:.0f}"
           + (f" | learning off: completed {sum(res['starts_no_learning']['completed'])}, mean max_x "
-             f"{res['starts_no_learning_mean_max_x']:.0f}" if kind in PLASTIC else "")
+             f"{res['starts_no_learning_mean_max_x']:.0f} | lifelong: completed {sum(res['lifelong']['completed'])}, "
+             f"mean max_x {res['lifelong_mean_max_x']:.0f}" if kind in PLASTIC else "")
           + f" -> {out}")
 
 

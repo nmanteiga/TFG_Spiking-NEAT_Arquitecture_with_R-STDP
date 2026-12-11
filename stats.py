@@ -12,17 +12,38 @@ GROUPS = {"snn": "Spiking NEAT (SNN)",
           "rstdp_pilot": "SNN + R-STDP, pilot (weak learning-rate range)",
           "rstdp_lamarck_pilot": "SNN + R-STDP, Lamarckian, pilot (saved the learned weights)",
           "rstdp": "SNN + R-STDP",
-          "rstdp_lamarck": "SNN + R-STDP, Lamarckian (ablation)"}
+          "rstdp_lamarck": "SNN + R-STDP, Lamarckian (ablation)",
+          # batch 3 (train_common.py): every group trained with the SAME protocol
+          "ann_b3": "Batch 3, common protocol: Standard NEAT (ANN)",
+          "snn_b3": "Batch 3, common protocol: Spiking NEAT (SNN)",
+          "control_b3": "Batch 3, common protocol: SNN, potential-based action, no learning (control)",
+          "rstdp_b3": "Batch 3, common protocol: SNN + R-STDP"}
 SHORT = {"snn": "SNN", "ann": "ANN", "snn_potential": "Control", "rstdp_pilot": "R-STDP pilot",
-         "rstdp_lamarck_pilot": "Lamarck pilot", "rstdp": "R-STDP", "rstdp_lamarck": "Lamarckian"}
-# groups that share the eval.py kind (file name) and are told apart by seed: pilot on alice (Oct 2026) vs batch 2
-SEEDS = {"rstdp_pilot": ("rstdp", range(301, 306)), "rstdp_lamarck_pilot": ("rstdp_lamarck", range(401, 406)),
-         "rstdp": ("rstdp", range(601, 611)), "rstdp_lamarck": ("rstdp_lamarck", range(701, 706))}
-SPIKING = {"snn", "snn_potential", "rstdp_pilot", "rstdp_lamarck_pilot", "rstdp", "rstdp_lamarck"}
-PLASTIC = {"rstdp_pilot", "rstdp_lamarck_pilot", "rstdp", "rstdp_lamarck"}
-BASELINE = "ann"
+         "rstdp_lamarck_pilot": "Lamarck pilot", "rstdp": "R-STDP", "rstdp_lamarck": "Lamarckian",
+         "ann_b3": "ANN b3", "snn_b3": "SNN b3", "control_b3": "Control b3", "rstdp_b3": "R-STDP b3"}
+# every group = an eval.py kind (the file name) + its seeds. groups that share a kind are told apart by seed:
+#   batch 1 (alice, Oct 2026): snn 101-105, ann 201-205          pilot (alice, Oct 2026): rstdp 301-305, lamarck 401-405,
+#   control 501-505                                             batch 2 (tfg-pc, Nov 2026): rstdp 601-610, lamarck 701-705
+#   batch 3 (tfg-pc, Dec 2026, train_common.py): ann 801-810, snn 811-820, control 821-830, rstdp 831-840
+SEEDS = {"snn": ("snn", range(101, 106)), "ann": ("ann", range(201, 206)),
+         "snn_potential": ("snn_potential", range(501, 506)),
+         "rstdp_pilot": ("rstdp", range(301, 306)), "rstdp_lamarck_pilot": ("rstdp_lamarck", range(401, 406)),
+         "rstdp": ("rstdp", range(601, 611)), "rstdp_lamarck": ("rstdp_lamarck", range(701, 706)),
+         "ann_b3": ("ann", range(801, 811)), "snn_b3": ("snn", range(811, 821)),
+         "control_b3": ("snn_potential", range(821, 831)), "rstdp_b3": ("rstdp", range(831, 841))}
+SPIKING = {"snn", "snn_potential", "rstdp_pilot", "rstdp_lamarck_pilot", "rstdp", "rstdp_lamarck",
+           "snn_b3", "control_b3", "rstdp_b3"}
+PLASTIC = {"rstdp_pilot", "rstdp_lamarck_pilot", "rstdp", "rstdp_lamarck", "rstdp_b3"}
+# each batch is compared with its OWN ANN (batch 3 trained it with the same protocol as the others)
+BATCHES = [("batches 1-2", "ann", ["snn", "ann", "snn_potential", "rstdp_pilot", "rstdp_lamarck_pilot", "rstdp",
+                                   "rstdp_lamarck"]),
+           ("batch 3, common protocol", "ann_b3", ["ann_b3", "snn_b3", "control_b3", "rstdp_b3"])]
 # pairs compared with Mann-Whitney (only when both groups have results), and the question each one answers
-PAIRS = [("snn", "ann", "spiking vs conventional"),
+PAIRS = [("snn_b3", "ann_b3", "batch 3, neuron model: spiking vs conventional (same protocol)"),
+         ("control_b3", "snn_b3", "batch 3, action choice: most charged output vs output spikes (same protocol)"),
+         ("rstdp_b3", "control_b3", "batch 3, learning: with vs without R-STDP (same protocol)"),
+         ("rstdp_b3", "ann_b3", "batch 3, R-STDP vs conventional (same protocol)"),
+         ("snn", "ann", "spiking vs conventional"),
          ("rstdp", "ann", "R-STDP vs conventional"),
          ("rstdp", "snn_potential", "effect of learning (same action choice, with vs without R-STDP)"),
          ("snn_potential", "snn", "effect of the action choice (potential vs argmax of spikes)"),
@@ -84,6 +105,7 @@ METRICS = {   # name: (getter, unit)
     "completion, 31 starts":     (lambda r: r["starts_completion_rate"], ""),     # robustness (eval.py STARTS)
     "distance, 31 starts":       (lambda r: r["starts_mean_max_x"], "px"),
     "frames":                    (lambda r: r["frames"], ""),
+    "frames, won games (31 st.)": (lambda r: won_frames(r), ""),        # time to finish: only the games it won
     "energy / frame":            (lambda r: r["energy_per_frame_pj"][ENERGY_VARIANT], "pJ"),
     "energy / episode":          (lambda r: r["energy"][ENERGY_VARIANT]["total_pj"], "pJ"),
     "connections":               (lambda r: r["n_connections"], ""),
@@ -97,10 +119,34 @@ RSTDP_METRICS = {   # only for the groups that learn while playing
     "mean |weight change|":      (lambda r: r["mean_abs_weight_change"], ""),
     "completion, learning off":  (lambda r: r["starts_no_learning_completion_rate"], ""),   # learning ablation
     "distance, learning off":    (lambda r: r["starts_no_learning_mean_max_x"], "px"),
+    "completion, lifelong":      (lambda r: r["lifelong_completion_rate"], ""),     # one network, 31 games in a row
+    "distance, lifelong":        (lambda r: r["lifelong_mean_max_x"], "px"),
 }
 # learning ablation: the same winner with vs without R-STDP (paired, Wilcoxon signed-rank)
 ABLATION = [("completion, 31 starts", "completion, learning off"),
             ("distance, 31 starts", "distance, learning off")]
+# lifelong: the same winner, a new network every game (31 starts) vs one network that keeps learning (paired)
+LIFELONG = [("completion, 31 starts", "completion, lifelong"),
+            ("distance, 31 starts", "distance, lifelong")]
+EARLY = 15      # lifelong: first EARLY games vs last EARLY games of the life
+
+
+def won_frames(r):
+    ''' mean frames of the 31-start games the agent won (None if it won none: no time to finish) '''
+    frames = [f for f, c in zip(r["starts"]["frames"], r["starts"]["completed"]) if c]
+    return float(np.mean(frames)) if frames else None
+
+
+def life_gain(r):
+    ''' lifelong game minus the reset game with the same start, per game in life order -> (early mean, late mean) '''
+    life, reset = r["lifelong"], r["starts"]
+    gain = [x - reset["max_x"][n] for n, x in zip(life["order"], life["max_x"])]
+    return float(np.mean(gain[:EARLY])), float(np.mean(gain[-EARLY:]))
+
+
+def paired(on, off):
+    diff = on - off
+    return (wilcoxon(on, off).pvalue if np.any(diff != 0) else 1.0), int(np.sum(diff > 0)), int(np.sum(diff < 0))
 
 
 def main():
@@ -130,23 +176,30 @@ def main():
                 print(f"   energy part {part:<14} {describe(col(runs, lambda r, p=part: r['energy'][ENERGY_VARIANT][p]))}")
 
     present = [k for k in GROUPS if data[k]]
-    a = data[BASELINE]
-    if not a or len(present) < 2:
+    if len(present) < 2:
         return
 
-    def ratio(x_runs, g):
-        xs, ya = col(x_runs, g), col(a, g)
+    def ratio(x_runs, base_runs, g):
+        xs, ya = col(x_runs, g), col(base_runs, g)
         return np.mean(xs) / np.mean(ya) if len(xs) and len(ya) and np.mean(ya) else float("nan")
 
-    for k in present:
-        if k not in SPIKING:
+    # success criteria (chapter 1 of the memoria): measured on the 31 starts, frames only over the games won.
+    # each group against the ANN of its own batch
+    for batch, base, members in BATCHES:
+        if not data[base]:
             continue
-        print(f"\n{'=' * 70}\n SUCCESS CRITERIA OF THE MEMORIA ({SHORT[k]} vs ANN means)\n{'=' * 70}")
-        crit = [("completion rate >= 90%", ratio(data[k], METRICS["completed (0/1)"][0]), lambda v: v >= 0.90),
-                ("distance        >= 90%", ratio(data[k], METRICS["distance max_x"][0]), lambda v: v >= 0.90),
-                ("frames          <= 110%", ratio(data[k], METRICS["frames"][0]), lambda v: v <= 1.10)]
-        for label, v, ok in crit:
-            print(f" {label:<26} ratio = {v:6.3f}   {'PASS' if ok(v) else 'FAIL'}")
+        for k in members:
+            if k not in SPIKING or not data[k]:
+                continue
+            print(f"\n{'=' * 70}\n SUCCESS CRITERIA OF THE MEMORIA, 31 starts ({SHORT[k]} vs {SHORT[base]} means)"
+                  f"\n{'=' * 70}")
+            crit = [("completion rate >= 90%", "completion, 31 starts", lambda v: v >= 0.90),
+                    ("distance        >= 90%", "distance, 31 starts", lambda v: v >= 0.90),
+                    ("frames (won)    <= 110%", "frames, won games (31 st.)", lambda v: v <= 1.10)]
+            for label, metric, ok in crit:
+                v = ratio(data[k], data[base], METRICS[metric][0])
+                verdict = ("PASS" if ok(v) else "FAIL") if np.isfinite(v) else "n/a (no games won)"
+                print(f" {label:<26} ratio = {v:6.3f}   {verdict}")
 
     for x_kind, y_kind, question in PAIRS:
         x_runs, y_runs = data[x_kind], data[y_kind]
@@ -172,29 +225,55 @@ def main():
         for on_name, off_name in ABLATION:
             on = col(runs, METRICS[on_name][0])
             off = col(runs, RSTDP_METRICS[off_name][0])
-            diff = on - off
-            p = wilcoxon(on, off).pvalue if np.any(diff != 0) else 1.0
+            p, better, worse = paired(on, off)
             print(f" {on_name:<22} on {np.mean(on):8.4g} | off {np.mean(off):8.4g} | better with learning in "
-                  f"{int(np.sum(diff > 0))}/{len(runs)} runs, worse in {int(np.sum(diff < 0))}  "
-                  f"p = {p:.4f}  {'significant' if p < ALPHA else 'not significant'}")
+                  f"{better}/{len(runs)} runs, worse in {worse}  p = {p:.4f}  "
+                  f"{'significant' if p < ALPHA else 'not significant'}")
         print(f" (Wilcoxon signed-rank, two-sided. with n=5 the smallest possible p is 0.0625, so n=10 is needed)")
 
+    for k in present:
+        if k not in PLASTIC:
+            continue
+        runs = [r for r in data[k] if "lifelong" in r]
+        if len(runs) < 2:
+            continue
+        print(f"\n{'=' * 70}\n LIFELONG: {SHORT[k]}, 31 games with a new network each vs ONE network that keeps learning"
+              f"   (n={len(runs)}, paired)\n{'=' * 70}")
+        for reset_name, life_name in LIFELONG:
+            reset = col(runs, METRICS[reset_name][0])
+            life = col(runs, RSTDP_METRICS[life_name][0])
+            p, better, worse = paired(life, reset)
+            print(f" {reset_name:<22} reset {np.mean(reset):8.4g} | lifelong {np.mean(life):8.4g} | better lifelong in "
+                  f"{better}/{len(runs)} runs, worse in {worse}  p = {p:.4f}  "
+                  f"{'significant' if p < ALPHA else 'not significant'}")
+        early, late = (np.array(x) for x in zip(*(life_gain(r) for r in runs)))
+        p, better, worse = paired(late, early)
+        print(f" does it improve during the life? (lifelong minus reset game with the same start, px)\n"
+              f"   first {EARLY} games {np.mean(early):+8.1f} | last {EARLY} games {np.mean(late):+8.1f} | "
+              f"later games gain more in {better}/{len(runs)} runs, less in {worse}  p = {p:.4f}  "
+              f"{'significant' if p < ALPHA else 'not significant'}")
+
     sens = sorted({v for k in present for r in data[k] for v in r["energy"]})
-    print(f"\n{'=' * 70}\n ENERGY / FRAME SENSITIVITY TO THE MODEL ASSUMPTIONS (mean pJ/frame, ratio to ANN)\n{'=' * 70}")
-    print(f" {'assumption set':<22}" + "".join(f"{SHORT[k]:>18}" for k in present))
-    for v in sens:
-        gs = lambda r, v=v: r["energy_per_frame_pj"][v]
-        ya = col(a, gs)
-        cells = []
-        for k in present:
-            xs = col(data[k], gs)
-            if not len(xs):
-                cells.append(f"{'--':>18}")
-            elif k == BASELINE or not len(ya):
-                cells.append(f"{np.mean(xs):18.1f}")
-            else:
-                cells.append(f"{np.mean(xs):10.1f} ({np.mean(xs) / np.mean(ya):5.2f})")
-        print(f" {v:<22}" + "".join(cells))
+    for batch, base, members in BATCHES:
+        groups = [k for k in members if data[k]]
+        if len(groups) < 2:
+            continue
+        print(f"\n{'=' * 70}\n ENERGY / FRAME SENSITIVITY TO THE MODEL ASSUMPTIONS, {batch} (mean pJ/frame, ratio to "
+              f"{SHORT[base]})\n{'=' * 70}")
+        print(f" {'assumption set':<22}" + "".join(f"{SHORT[k]:>18}" for k in groups))
+        for v in sens:
+            gs = lambda r, v=v: r["energy_per_frame_pj"][v]
+            ya = col(data[base], gs)
+            cells = []
+            for k in groups:
+                xs = col(data[k], gs)
+                if not len(xs):
+                    cells.append(f"{'--':>18}")
+                elif k == base or not len(ya):
+                    cells.append(f"{np.mean(xs):18.1f}")
+                else:
+                    cells.append(f"{np.mean(xs):10.1f} ({np.mean(xs) / np.mean(ya):5.2f})")
+            print(f" {v:<22}" + "".join(cells))
 
     os.makedirs(RES, exist_ok=True)
     with open(os.path.join(RES, "summary.csv"), "w", newline="") as f:
@@ -208,7 +287,8 @@ def main():
     with open(os.path.join(RES, "summary_table.tex"), "w") as f:
         f.write("\\begin{tabular}{l" + "r" * len(present) + "}\n\\toprule\nMetric & "
                 + " & ".join(SHORT[k] for k in present) + " \\\\\n\\midrule\n")
-        for name in ("completed (0/1)", "distance max_x", "frames", "energy / frame", "energy / episode"):
+        for name in ("completion, 31 starts", "distance, 31 starts", "frames, won games (31 st.)", "completed (0/1)",
+                     "distance max_x", "energy / frame", "energy / episode"):
             cells = []
             for k in present:
                 x = col(data[k], METRICS[name][0])

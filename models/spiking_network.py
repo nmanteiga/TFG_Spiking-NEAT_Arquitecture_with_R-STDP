@@ -46,7 +46,7 @@ class SpikingNetwork:
         self.input_spikes = 0           # active input pixels, to report how sparse the input really is
         self.frames = 0
         self.plasticity_updates = 0     # R-STDP synapse work: eligibility changes/decays + weight updates
-        self.trace_updates = 0          # R-STDP node work: trace decays (cheaper, counted apart)
+        self.trace_updates = 0          # R-STDP node work: trace decays, computed lazily when a trace is read
         self.n_neurons = len(self.neurons)
         self.n_connections = len(self.connections)
         self.n_inputs = len(self.input_keys)
@@ -69,8 +69,22 @@ class SpikingNetwork:
             # pre trace: every node that SENDS spikes through a synapse (inputs/pixels AND neurons)
             # post trace: every node that RECEIVES spikes through a synapse (only neurons: inputs receive nothing)
             # nodes without synapses get no trace: nobody would read it, so keeping it would be wasted work (energy)
-            self.pre_trace = {in_node: 0.0 for (in_node, _, _) in self.connections}
-            self.post_trace = {out_node: 0.0 for (_, out_node, _) in self.connections}
+            #
+            # LAZY decay (Dec 2026, batch 3): a spike sets its trace to 1 and the trace then fades x trace_decay per
+            # frame, so its value only depends on WHEN the node last spiked: value = trace_decay ** (frames since).
+            # instead of fading every trace every frame, each trace keeps the frame of its last spike and the value
+            # is looked up only when someone reads it (the eligibility, when a spike arrives / a neuron fires).
+            # same values, bit for bit (the table is built by repeated multiplication, exactly as the old per-frame
+            # fade), so the network plays exactly the same games; only the counted work (trace_updates) drops
+            self.pre_nodes = {in_node for (in_node, _, _) in self.connections}
+            self.post_nodes = {out_node for (_, out_node, _) in self.connections}
+            self.pre_spike_frame = {}                   # node -> frame of its last (delivered) spike
+            self.post_spike_frame = {}                  # node -> frame of its last fired spike
+            self.trace_table = [1.0]                    # trace_table[k] = value k frames after the spike
+            while self.trace_table[-1] * trace_decay >= TINY:
+                self.trace_table.append(self.trace_table[-1] * trace_decay)
+            # after len(trace_table) frames the trace is below TINY -> exactly 0 (as before)
+            self._traces_read = set()                   # traces already decayed this frame (counted once)
 
             # one eligibility per synapse, same order as self.connections
             self.eligibility = [0.0] * len(self.connections)
@@ -97,14 +111,13 @@ class SpikingNetwork:
         self.neuron_updates += len(self.neurons)
 
         if self.plastic:
-            # R-STDP step 1: every trace fades a little
-            self._decay(self.pre_trace, self.trace_decay)
-            self._decay(self.post_trace, self.trace_decay)
+            # R-STDP step 1: the traces fade. nothing to do here any more: the fade is computed when a trace is read
+            self._traces_read.clear()
             # R-STDP step 2: pre traces of the spikes DELIVERED this frame (before the connection loop, so the
             # eligibility below sees the pre spike that just arrived)
             for node_id, spike in current_spikes.items():
-                if spike > 0.0 and node_id in self.pre_trace:
-                    self.pre_trace[node_id] = 1.0   # set to 1, not +1: always-on pixels (ground) stay at 1, not ~5
+                if spike > 0.0 and node_id in self.pre_nodes:
+                    self.pre_spike_frame[node_id] = self.frames   # trace = 1 (set, not +1: always-on pixels stay at 1)
 
         # preparing the accumulator
         incoming_currents = {}
@@ -146,8 +159,8 @@ class SpikingNetwork:
             # if a pre spike arrives and the post neuron fires in the same frame, that pre spike caused it, so the
             # depression ("post before pre") must only see post spikes from EARLIER frames
             for node_id, spike in new_spikes.items():
-                if spike > 0.0 and node_id in self.post_trace:
-                    self.post_trace[node_id] = 1.0
+                if spike > 0.0 and node_id in self.post_nodes:
+                    self.post_spike_frame[node_id] = self.frames
 
         # extract outputs in the EXACT order defined by self.output_keys
         outputs = [new_spikes.get(key, 0.0) for key in self.output_keys]
@@ -212,24 +225,55 @@ class SpikingNetwork:
                     e = 0.0
 
             # depression: the pre spike arrives AFTER the post neuron fired (post trace still from earlier frames)
-            if current_spikes.get(in_node, 0.0) > 0.0 and self.post_trace[out_node] > 0.0:
-                e -= self.a_minus * self.post_trace[out_node]
-                self.plasticity_updates += 1
+            if current_spikes.get(in_node, 0.0) > 0.0:
+                post = self._trace(self.post_spike_frame, out_node, "post")
+                if post > 0.0:
+                    e -= self.a_minus * post
+                    self.plasticity_updates += 1
 
             # potentiation: the post neuron fires and the pre node was active just before (or now)
-            if new_spikes[out_node] > 0.0 and self.pre_trace.get(in_node, 0.0) > 0.0:
-                e += self.a_plus * self.pre_trace[in_node]
-                self.plasticity_updates += 1
+            if new_spikes[out_node] > 0.0:
+                pre = self._trace(self.pre_spike_frame, in_node, "pre")
+                if pre > 0.0:
+                    e += self.a_plus * pre
+                    self.plasticity_updates += 1
 
             self.eligibility[i] = e
 
 
-    def _decay(self, traces, decay):
-        ''' fade every non-zero trace; tiny ones become exactly 0 so they cost nothing afterwards '''
-        for node_id, value in traces.items():
-            if value != 0.0:
-                value *= decay
-                traces[node_id] = value if value >= TINY else 0.0
-                self.trace_updates += 1
+    def _trace(self, spike_frames, node_id, side):
+        '''
+        lazy trace: its value now, from the frame of its last spike (trace_table, see __init__). 0 if it never spiked
+        or faded below TINY. the fade costs one operation (one table lookup) the first time a trace is read in a
+        frame, and nothing when nobody reads it (the old version paid one per non-zero trace per frame)
+        '''
+        last = spike_frames.get(node_id)
+        if last is None:
+            return 0.0
+        age = self.frames - last
+        if age >= len(self.trace_table):
+            return 0.0
+        if age > 0 and (side, node_id) not in self._traces_read:
+            self._traces_read.add((side, node_id))
+            self.trace_updates += 1
+        return self.trace_table[age]
+
+
+    def reset_state(self):
+        '''
+        a new game for the SAME network (lifelong evaluation in eval.py): the neurons and the short-term memories
+        (last spikes, traces, eligibility) start again from zero, but the weights learned so far and the expected
+        reward (dopamine baseline) are kept, so the network carries what it learned into the next game
+        '''
+        self.last_spikes = {}
+        for neuron in self.neurons.values():
+            neuron.membrane_potential = neuron.resting_potential
+            neuron.after_leak = 0.0
+        self.potential_outputs = [0.0] * len(self.output_keys)
+        if self.plastic:
+            self.pre_spike_frame.clear()
+            self.post_spike_frame.clear()
+            self._traces_read.clear()
+            self.eligibility = [0.0] * len(self.connections)
 
     # ----------------------------------------------------------------------------
