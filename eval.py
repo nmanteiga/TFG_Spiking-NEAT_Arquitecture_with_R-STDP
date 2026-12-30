@@ -25,6 +25,7 @@ always the same) so the hard starts are not all at the beginning or the end. com
 games, it shows whether learning keeps helping over a longer life, and whether later games go better than early ones.
 
 batch 3 (train_common.py) uses the same kinds: ann, snn, snn_potential, rstdp. stats.py tells the batches apart by seed.
+stage 6 adds rstdp_lowcost (R-STDP with low-cost learning, train_common.py): evaluated exactly as rstdp.
 """
 import json, os, pickle, random, sys
 import neat
@@ -38,11 +39,12 @@ from preprocessing_module import preprocess_state
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIGS = {"snn": "config-spiking.txt", "ann": "config-MarI-O_NEAT.txt",
-           "rstdp": "config-rstdp.txt", "rstdp_lamarck": "config-rstdp.txt", "snn_potential": "config-rstdp.txt"}
-SPIKING = {"snn", "rstdp", "rstdp_lamarck", "snn_potential"}
-RSTDP_GENOME = {"rstdp", "rstdp_lamarck", "snn_potential"}     # trained with models/rstdp_genome.py
-PLASTIC = {"rstdp", "rstdp_lamarck"}                           # learn while playing
-BY_POTENTIAL = {"rstdp", "rstdp_lamarck", "snn_potential"}     # button = most charged output (not argmax of spikes)
+           "rstdp": "config-rstdp.txt", "rstdp_lamarck": "config-rstdp.txt", "snn_potential": "config-rstdp.txt",
+           "rstdp_lowcost": "config-rstdp.txt"}
+PLASTIC = {"rstdp", "rstdp_lamarck", "rstdp_lowcost"}          # learn while playing
+RSTDP_GENOME = PLASTIC | {"snn_potential"}                     # trained with models/rstdp_genome.py
+BY_POTENTIAL = PLASTIC | {"snn_potential"}                     # button = most charged output (not argmax of spikes)
+SPIKING = BY_POTENTIAL | {"snn"}
 STARTS = range(31)      # do-nothing frames before each robustness game (same as MAX_NOOP_START = 30 in train_rstdp.py)
 LIFELONG_ORDER = random.Random(0).sample(list(STARTS), len(STARTS))   # fixed shuffled order of the lifelong games
 NOOP = 0                # COMPLEX_MOVEMENT[0] = ['NOOP']
@@ -94,7 +96,8 @@ def main(kind, seed, log_dir, level="1-1"):
         if kind in SPIKING:
             from models.spiking_network import SpikingNetwork
             if kind in RSTDP_GENOME:
-                return SpikingNetwork(genome, config, plastic=kind in PLASTIC, learning_rate=genome.learning_rate)
+                return SpikingNetwork(genome, config, plastic=kind in PLASTIC, learning_rate=genome.learning_rate,
+                                      low_cost=kind == "rstdp_lowcost")
             return SpikingNetwork(genome, config)
         return neat.nn.RecurrentNetwork.create(genome, config)
 

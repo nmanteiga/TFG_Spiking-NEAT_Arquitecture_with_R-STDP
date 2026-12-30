@@ -17,32 +17,39 @@ GROUPS = {"snn": "Spiking NEAT (SNN)",
           "ann_b3": "Batch 3, common protocol: Standard NEAT (ANN)",
           "snn_b3": "Batch 3, common protocol: Spiking NEAT (SNN)",
           "control_b3": "Batch 3, common protocol: SNN, potential-based action, no learning (control)",
-          "rstdp_b3": "Batch 3, common protocol: SNN + R-STDP"}
+          "rstdp_b3": "Batch 3, common protocol: SNN + R-STDP",
+          "lowcost_b3": "Stage 6, common protocol: SNN + R-STDP, low-cost learning"}
 SHORT = {"snn": "SNN", "ann": "ANN", "snn_potential": "Control", "rstdp_pilot": "R-STDP pilot",
          "rstdp_lamarck_pilot": "Lamarck pilot", "rstdp": "R-STDP", "rstdp_lamarck": "Lamarckian",
-         "ann_b3": "ANN b3", "snn_b3": "SNN b3", "control_b3": "Control b3", "rstdp_b3": "R-STDP b3"}
+         "ann_b3": "ANN b3", "snn_b3": "SNN b3", "control_b3": "Control b3", "rstdp_b3": "R-STDP b3",
+         "lowcost_b3": "Low-cost"}
 # every group = an eval.py kind (the file name) + its seeds. groups that share a kind are told apart by seed:
 #   batch 1 (alice, Oct 2026): snn 101-105, ann 201-205          pilot (alice, Oct 2026): rstdp 301-305, lamarck 401-405,
 #   control 501-505                                             batch 2 (tfg-pc, Nov 2026): rstdp 601-610, lamarck 701-705
 #   batch 3 (tfg-pc, Dec 2026, train_common.py): ann 801-810, snn 811-820, control 821-830, rstdp 831-840
+#   stage 6 (tfg-pc, Jan 2027, same protocol): low-cost learning 841-845
 SEEDS = {"snn": ("snn", range(101, 106)), "ann": ("ann", range(201, 206)),
          "snn_potential": ("snn_potential", range(501, 506)),
          "rstdp_pilot": ("rstdp", range(301, 306)), "rstdp_lamarck_pilot": ("rstdp_lamarck", range(401, 406)),
          "rstdp": ("rstdp", range(601, 611)), "rstdp_lamarck": ("rstdp_lamarck", range(701, 706)),
          "ann_b3": ("ann", range(801, 811)), "snn_b3": ("snn", range(811, 821)),
-         "control_b3": ("snn_potential", range(821, 831)), "rstdp_b3": ("rstdp", range(831, 841))}
+         "control_b3": ("snn_potential", range(821, 831)), "rstdp_b3": ("rstdp", range(831, 841)),
+         "lowcost_b3": ("rstdp_lowcost", range(841, 846))}
 SPIKING = {"snn", "snn_potential", "rstdp_pilot", "rstdp_lamarck_pilot", "rstdp", "rstdp_lamarck",
-           "snn_b3", "control_b3", "rstdp_b3"}
-PLASTIC = {"rstdp_pilot", "rstdp_lamarck_pilot", "rstdp", "rstdp_lamarck", "rstdp_b3"}
+           "snn_b3", "control_b3", "rstdp_b3", "lowcost_b3"}
+PLASTIC = {"rstdp_pilot", "rstdp_lamarck_pilot", "rstdp", "rstdp_lamarck", "rstdp_b3", "lowcost_b3"}
 # each batch is compared with its OWN ANN (batch 3 trained it with the same protocol as the others)
 BATCHES = [("batches 1-2", "ann", ["snn", "ann", "snn_potential", "rstdp_pilot", "rstdp_lamarck_pilot", "rstdp",
                                    "rstdp_lamarck"]),
-           ("batch 3, common protocol", "ann_b3", ["ann_b3", "snn_b3", "control_b3", "rstdp_b3"])]
+           ("batch 3, common protocol", "ann_b3", ["ann_b3", "snn_b3", "control_b3", "rstdp_b3", "lowcost_b3"])]
 # pairs compared with Mann-Whitney (only when both groups have results), and the question each one answers
 PAIRS = [("snn_b3", "ann_b3", "batch 3, neuron model: spiking vs conventional (same protocol)"),
          ("control_b3", "snn_b3", "batch 3, action choice: most charged output vs output spikes (same protocol)"),
          ("rstdp_b3", "control_b3", "batch 3, learning: with vs without R-STDP (same protocol)"),
          ("rstdp_b3", "ann_b3", "batch 3, R-STDP vs conventional (same protocol)"),
+         ("lowcost_b3", "rstdp_b3", "stage 6, low-cost learning vs normal R-STDP (same protocol)"),
+         ("lowcost_b3", "control_b3", "stage 6, low-cost learning vs no learning (same protocol)"),
+         ("lowcost_b3", "ann_b3", "stage 6, low-cost learning vs conventional (same protocol)"),
          ("snn", "ann", "spiking vs conventional"),
          ("rstdp", "ann", "R-STDP vs conventional"),
          ("rstdp", "snn_potential", "effect of learning (same action choice, with vs without R-STDP)"),

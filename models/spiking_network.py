@@ -8,6 +8,10 @@ with plastic=True the network also learns while it plays (R-STDP):
     traces       -> short memory of each node's recent spikes
     eligibility  -> per synapse: "was this synapse involved in a pre-before-post firing?"
     reward()     -> dopamine (reward better/worse than expected) turns eligibility into weight changes
+
+with low_cost=True (stage 6) it learns with the same rule but does less work:
+    gate             -> the weights only change when the reward was clearly better/worse than expected
+    lazy eligibility -> an eligibility fades only when somebody reads it, not in every frame (as the traces already do)
 '''
 
 TINY = 1e-4     # traces / eligibilities below this are set to exactly 0 and skipped (event-driven: no work, no energy)
@@ -15,7 +19,8 @@ TINY = 1e-4     # traces / eligibilities below this are set to exactly 0 and ski
 
 class SpikingNetwork:
     def __init__(self, genome, config, plastic=False, learning_rate=0.01, trace_decay=0.8, eligibility_decay=0.95,
-                 a_plus=1.0, a_minus=1.0, reward_scale=15.0, baseline_rate=0.05):
+                 a_plus=1.0, a_minus=1.0, reward_scale=15.0, baseline_rate=0.05,
+                 low_cost=False, dopamine_threshold=0.05):
         ''' build the network '''
 
         # used on activate to save the info across spikes
@@ -88,6 +93,14 @@ class SpikingNetwork:
 
             # one eligibility per synapse, same order as self.connections
             self.eligibility = [0.0] * len(self.connections)
+
+            # LOW-COST learning (stage 6). with low_cost=False nothing changes: threshold 0 and a fade every frame
+            self.low_cost = low_cost
+            # gate: a smaller |dopamine| than this changes no weight (dopamine is about -1..1)
+            self.dopamine_threshold = dopamine_threshold if low_cost else 0.0
+            # lazy eligibility: the frame in which each eligibility was last brought up to date
+            self.eligibility_frame = [0] * len(self.connections)
+
             # sign of every weight when the network is built: R-STDP may never flip it
             self.signs = [1.0 if weight >= 0.0 else -1.0 for (_, _, weight) in self.connections]
 
@@ -188,19 +201,22 @@ class SpikingNetwork:
         dopamine = r - self.reward_average
         self.reward_average += self.baseline_rate * (r - self.reward_average)
         self.last_dopamine = dopamine
-        if dopamine == 0.0:
+        # low-cost gate: about as good as expected -> nothing worth learning, so no weight is touched.
+        # the expected reward above is still updated: the network has to keep knowing what is normal
+        if dopamine == 0.0 or abs(dopamine) < self.dopamine_threshold:
             return
 
         # only the output of the button that was actually pressed takes credit (or blame)
         chosen_output = self.output_keys[chosen_action]
 
         for i, connection in enumerate(self.connections):
-            e = self.eligibility[i]
-            if e == 0.0:
-                continue                                    # not involved -> nothing to do
             out_node = connection[1]
             if out_node in self.output_set and out_node != chosen_output:
                 continue                                    # an output that was not chosen: leave it alone
+            # (after the check above, so low-cost learning never pays to read an eligibility it will not use)
+            e = self._read_eligibility(i) if self.low_cost else self.eligibility[i]
+            if e == 0.0:
+                continue                                    # not involved -> nothing to do
 
             weight = connection[2] + self.learning_rate * dopamine * e
             # keep the sign and the limits of the genome: positive stays in [0, max], negative in [-max, 0]
@@ -217,28 +233,53 @@ class SpikingNetwork:
         for i, (in_node, out_node, _) in enumerate(self.connections):
             e = self.eligibility[i]
 
-            # fade (skipped when it is already 0: event-driven)
-            if e != 0.0:
+            # fade (skipped when it is already 0: event-driven). low-cost: not here, only when it is read
+            if e != 0.0 and not self.low_cost:
                 e *= self.eligibility_decay
                 self.plasticity_updates += 1
                 if abs(e) < TINY:
                     e = 0.0
 
-            # depression: the pre spike arrives AFTER the post neuron fired (post trace still from earlier frames)
+            # which spikes happened at this synapse? (0 = none)
+            post = pre = 0.0
             if current_spikes.get(in_node, 0.0) > 0.0:
                 post = self._trace(self.post_spike_frame, out_node, "post")
-                if post > 0.0:
-                    e -= self.a_minus * post
-                    self.plasticity_updates += 1
-
-            # potentiation: the post neuron fires and the pre node was active just before (or now)
             if new_spikes[out_node] > 0.0:
                 pre = self._trace(self.pre_spike_frame, in_node, "pre")
-                if pre > 0.0:
-                    e += self.a_plus * pre
-                    self.plasticity_updates += 1
+
+            # low-cost: something is about to be added, so first bring the old value up to date
+            if self.low_cost and (post > 0.0 or pre > 0.0):
+                e = self._read_eligibility(i)
+
+            # depression: the pre spike arrives AFTER the post neuron fired (post trace still from earlier frames)
+            if post > 0.0:
+                e -= self.a_minus * post
+                self.plasticity_updates += 1
+
+            # potentiation: the post neuron fires and the pre node was active just before (or now)
+            if pre > 0.0:
+                e += self.a_plus * pre
+                self.plasticity_updates += 1
 
             self.eligibility[i] = e
+
+
+    def _read_eligibility(self, i):
+        '''
+        low-cost learning: the eligibility of synapse i now. all the frames since it was last read are faded at once:
+        value * eligibility_decay ** frames, one operation instead of one per frame (none if it is 0 or already read
+        in this frame)
+        '''
+        e = self.eligibility[i]
+        frames_passed = self.frames - self.eligibility_frame[i]
+        if e != 0.0 and frames_passed > 0:
+            e *= self.eligibility_decay ** frames_passed
+            self.plasticity_updates += 1
+            if abs(e) < TINY:
+                e = 0.0
+            self.eligibility[i] = e
+        self.eligibility_frame[i] = self.frames
+        return e
 
 
     def _trace(self, spike_frames, node_id, side):

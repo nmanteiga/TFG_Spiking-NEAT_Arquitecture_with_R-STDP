@@ -3,12 +3,14 @@ train_common.py -- ONE training protocol for every group (batch 3, Dec 2026)
 
     python3 train_common.py <kind> <seed>
     python3 train_common.py <kind> <seed> --resume logs/seed_<seed>_<date>   -> continues an interrupted run
+    ... --generations 1000   -> extension: go on up to 1000 generations (default: MAX_GENERATIONS)
 
 kinds (the same names eval.py and stats.py use):
     ann            standard NEAT (recurrent network), button = the output with the highest value
     snn            spiking NEAT, button = the output that spiked (argmax of the output spikes)
     snn_potential  control: spiking NEAT, button = the most charged output (membrane potential), no learning
     rstdp          spiking NEAT + R-STDP: most charged output, and it learns while it plays
+    rstdp_lowcost  the same as rstdp with low-cost learning (stage 6, see models/spiking_network.py)
 
 why: batches 1 and 2 trained each family with its own protocol (train_baseline.py / train_spiking.py: one game,
 always from the same start; train_rstdp.py: 2 games from random starts), so the groups did not even learn the same
@@ -16,7 +18,10 @@ task. here every kind plays exactly the same games, so each group differs from t
     ann -> snn (neuron model) -> snn_potential (action choice) -> rstdp (learning while playing)
 
 the protocol:
-    - at most MAX_GENERATIONS generations
+    - at most MAX_GENERATIONS generations: the main comparison
+    - extension (decided 20 Dec 2026, the same for every group): the runs that have not solved the level by then go on
+      up to --generations. what they had at MAX_GENERATIONS is kept in winner_500.pkl and run_summary_500.json, and
+      winner.pkl / run_summary.json are always the end of the run
     - every genome plays GAMES games per generation, each after a number of do-nothing frames (0..30, the enemies are
       then in slightly different places). the starts are drawn once per generation and are the SAME for every genome,
       so no genome gets easier games by luck. new starts every generation
@@ -42,7 +47,8 @@ from preprocessing_module import preprocess_state
 from models.spiking_network import SpikingNetwork
 from models.rstdp_genome import RSTDPGenome
 
-MAX_GENERATIONS = 500       # batches 1-2: 1500. most solved runs solved before 500, and the rest had stopped improving
+MAX_GENERATIONS = 500       # batches 1-2: 1500. lowered to save time (8 of the 18 solved runs had needed more than 500).
+                            # must be a multiple of the checkpoint interval (10), so the extension can start from here
 GAMES = 3                   # games per genome per generation (batch 2: 2)
 CHECK_GAMES = 8             # extra games for a genome that reaches the threshold
 CHECK_WINS = 6              # ... of which it has to win at least this many to count as solved
@@ -53,7 +59,8 @@ MAX_STUCK = 250             # game over after 250 frames without moving forward
 NOOP = 0                    # COMPLEX_MOVEMENT[0] = ['NOOP']
 
 CONFIGS = {"ann": "config-MarI-O_NEAT.txt", "snn": "config-spiking.txt",
-           "snn_potential": "config-rstdp.txt", "rstdp": "config-rstdp.txt"}
+           "snn_potential": "config-rstdp.txt", "rstdp": "config-rstdp.txt", "rstdp_lowcost": "config-rstdp.txt"}
+PLASTIC = ("rstdp", "rstdp_lowcost")        # the kinds that learn while they play
 USAGE = __doc__.split("kinds")[0]
 
 if len(sys.argv) < 3 or sys.argv[1] not in CONFIGS or not sys.argv[2].isdigit():
@@ -61,7 +68,8 @@ if len(sys.argv) < 3 or sys.argv[1] not in CONFIGS or not sys.argv[2].isdigit():
 KIND = sys.argv[1]
 SEED = int(sys.argv[2])
 RESUME_DIR = sys.argv[sys.argv.index("--resume") + 1] if "--resume" in sys.argv else None
-GENOME = RSTDPGenome if KIND in ("snn_potential", "rstdp") else neat.DefaultGenome
+LIMIT = int(sys.argv[sys.argv.index("--generations") + 1]) if "--generations" in sys.argv else MAX_GENERATIONS
+GENOME = RSTDPGenome if KIND == "snn_potential" or KIND in PLASTIC else neat.DefaultGenome
 
 env = gym_super_mario_bros.make('SuperMarioBros-1-1-v0')
 env = JoypadSpace(env, COMPLEX_MOVEMENT)
@@ -91,7 +99,8 @@ def new_net(genome, config):
         return neat.nn.RecurrentNetwork.create(genome, config)
     if KIND == "snn":
         return SpikingNetwork(genome, config)
-    return SpikingNetwork(genome, config, plastic=KIND == "rstdp", learning_rate=genome.learning_rate)
+    return SpikingNetwork(genome, config, plastic=KIND in PLASTIC, learning_rate=genome.learning_rate,
+                          low_cost=KIND == "rstdp_lowcost")
 
 
 def play_game(genome, config, noops):
@@ -110,7 +119,7 @@ def play_game(genome, config, noops):
         else:
             action = int(np.argmax(net.potential_outputs))
         state, reward, terminated, truncated, info = env.step(action)
-        if KIND == "rstdp":
+        if KIND in PLASTIC:
             net.reward(reward, action)              # R-STDP: learn from this frame's reward
         fitness += reward
         frames += 1
@@ -148,7 +157,7 @@ def eval_genomes(genomes, config):
 
     best = max(genomes, key=lambda x: x[1].fitness)[1]
     line = f"Gen Best -> Fitness: {best.fitness:.1f} | Frames: {best.frames} | won all games: {all_won}, solved: {verified}"
-    if KIND == "rstdp":
+    if KIND in PLASTIC:
         rates = [g.learning_rate for _, g in genomes]
         line += f" | Learning rate: {best.learning_rate:.4f} (population mean {np.mean(rates):.4f})"
     print(line)
@@ -188,6 +197,31 @@ def last_checkpoint(log_dir):
     return os.path.join(log_dir, max(names, key=lambda n: int(n.rsplit("-", 1)[1])))
 
 
+def keep_main_result(log_dir, population):
+    ''' start of the extension of a run that had already ended at MAX_GENERATIONS: its winner and summary get the _500
+    names before anything can overwrite them, and neat gets its best genome back (a checkpoint does not save it) '''
+    tag = f"_{MAX_GENERATIONS}"
+    for name, ext in (("winner", ".pkl"), ("run_summary", ".json")):
+        old, kept = os.path.join(log_dir, name + ext), os.path.join(log_dir, name + tag + ext)
+        if os.path.exists(old) and not os.path.exists(kept):
+            os.replace(old, kept)
+    winner = os.path.join(log_dir, f"winner{tag}.pkl")
+    if population.generation == MAX_GENERATIONS and os.path.exists(winner):
+        with open(winner, "rb") as f:
+            best = pickle.load(f)
+        population.best_genome = population.population.get(best.key, best)
+
+
+def seconds_before(log_dir):
+    ''' extension: (train_seconds, cpu_seconds) of the first MAX_GENERATIONS generations, to add them to the total '''
+    path = os.path.join(log_dir, f"run_summary_{MAX_GENERATIONS}.json")
+    if not os.path.exists(path):
+        return 0.0, 0.0
+    with open(path) as f:
+        summary = json.load(f)
+    return summary["train_seconds"], summary["cpu_seconds"]
+
+
 def run():
     here = os.path.dirname(os.path.abspath(__file__))
     config = neat.config.Config(GENOME, neat.DefaultReproduction, neat.DefaultSpeciesSet, neat.DefaultStagnation,
@@ -203,6 +237,8 @@ def run():
             config = population.config
             config.fitness_threshold = FITNESS_THRESHOLD
             print(f"--- RESUMING FROM {checkpoint} (generation {population.generation}) ---")
+            if population.generation >= MAX_GENERATIONS and LIMIT > MAX_GENERATIONS:
+                keep_main_result(log_dir, population)
     else:
         log_dir = os.path.join(here, "logs", f"seed_{SEED}_{datetime.datetime.now():%Y-%m-%d_%H-%M-%S}")
         os.makedirs(log_dir, exist_ok=True)
@@ -221,35 +257,50 @@ def run():
     tracker = OfflineEmissionsTracker(country_iso_code="ESP", project_name=f"{KIND}_seed_{SEED}", output_dir=log_dir,
                                       measure_power_secs=5, log_level="warning", tracking_mode="process")
     population.add_reporter(EnergySaver(tracker))
+    before = seconds_before(log_dir) if start_generation >= MAX_GENERATIONS else (0.0, 0.0)
     t0, cpu0 = time.time(), time.process_time()
+    winner = None
     tracker.start()
     try:
-        winner = population.run(eval_genomes, MAX_GENERATIONS - start_generation)
+        for stop in (MAX_GENERATIONS, LIMIT):       # two parts only when LIMIT is larger: neat just goes on
+            if population.generation < stop:
+                winner = population.run(eval_genomes, stop - population.generation)
+                if winner.fitness >= FITNESS_THRESHOLD:
+                    break                           # solved
+                if stop < LIMIT:
+                    save_results(log_dir, winner, population, config, start_generation, stop,
+                                 before[0] + time.time() - t0, before[1] + time.process_time() - cpu0, f"_{stop}")
     finally:
         tracker.stop()
-    train_seconds, cpu_seconds = time.time() - t0, time.process_time() - cpu0
+    if winner is None:
+        sys.exit(f"nothing to train: {log_dir} is already at generation {population.generation} (limit {LIMIT})")
+    save_results(log_dir, winner, population, config, start_generation, LIMIT,
+                 before[0] + time.time() - t0, before[1] + time.process_time() - cpu0)
+    env.close()
 
-    with open(os.path.join(log_dir, "winner.pkl"), "wb") as f:
+
+def save_results(log_dir, winner, population, config, start_generation, limit, train_seconds, cpu_seconds, tag=""):
+    ''' winner<tag>.pkl + run_summary<tag>.json (tag "_500": the main comparison of a run that goes on) '''
+    with open(os.path.join(log_dir, f"winner{tag}.pkl"), "wb") as f:
         pickle.dump(winner, f)
 
     kwh, kg, cpu_kwh, measured_seconds = read_codecarbon(log_dir)
     summary = {"kind": KIND, "seed": SEED, "protocol": "common (batch 3)", "generations": population.generation,
                "solved": bool(winner.fitness >= config.fitness_threshold), "fitness_threshold": config.fitness_threshold,
-               "max_generations": MAX_GENERATIONS, "games": GAMES, "check_games": CHECK_GAMES,
+               "max_generations": limit, "games": GAMES, "check_games": CHECK_GAMES,
                "check_wins": CHECK_WINS, "max_noop_start": MAX_NOOP_START,
                "train_seconds": train_seconds, "cpu_seconds": cpu_seconds, "training_kwh": kwh,
                "training_kg_co2eq": kg, "training_cpu_kwh": cpu_kwh, "measured_seconds": measured_seconds,
                "resumed_from_generation": start_generation,
                "winner_learning_rate": getattr(winner, "learning_rate", None)}
-    with open(os.path.join(log_dir, "run_summary.json"), "w") as f:
+    with open(os.path.join(log_dir, f"run_summary{tag}.json"), "w") as f:
         json.dump(summary, f, indent=2)
     print("Run summary:", summary)
-    env.close()
 
 
 if __name__ == "__main__":
     random.seed(SEED)           # neat's random choices (the starts use their own generator, see starts_for)
     np.random.seed(SEED)
     print(f"--- STARTING {KIND} RUN, SEED {SEED}: {GAMES} games per genome, same starts for all, "
-          f"max {MAX_GENERATIONS} generations ---")
+          f"max {LIMIT} generations ---")
     run()
