@@ -1,33 +1,42 @@
 \chapter{Theoretical Background}
 \label{ch:background}
 
-This chapter introduces the theoretical and mathematical foundations needed to follow the rest of this document. It describes the models and algorithms behind neuroevolution, Spiking Neural Networks (SNNs) and biologically inspired learning rules, and it explains why the three are combined in the proposed Spiking-NEAT architecture for dynamic control tasks. Related work is reviewed separately in Chapter~\ref{ch:sota}.
+This chapter introduces the concepts needed to follow the rest of this document, in the order in which they build on each other. Section~\ref{sec:bg-ann} presents conventional neural networks, how they are trained with backpropagation, and reinforcement learning, in which an agent learns from rewards. Section~\ref{sec:bg-neuroevolution} introduces neuroevolution, which needs no gradients, and the NEAT algorithm. Section~\ref{sec:bg-snn} replaces the conventional neuron with a spiking one, inspired by biology. Section~\ref{sec:bg-plasticity} explains how the connections of a spiking network can learn while it is running, guided by a reward. Finally, Section~\ref{sec:bg-energy} describes how the energy of these networks can be estimated. Related work is reviewed separately in Chapter~\ref{ch:sota}, and the way in which these ideas are combined in this project is explained in Chapter~\ref{ch:design}.
 
-\section{Neuroevolution and Genetic Algorithms}
+\section{Neural networks and reinforcement learning}
+\label{sec:bg-ann}
 
-The standard method for training Artificial Neural Networks (ANNs) is the backpropagation algorithm. Its purpose is to optimise a network's predictions by systematically adjusting its weights and biases to minimise a measure of error. In its classical, supervised form it learns from examples for which the correct output is known.
+\subsection{Artificial neural networks and backpropagation}
 
-\begin{figure}[htbp]
-    \centering
-    \includegraphics[width=0.85\textwidth]{imaxes/backpropagation.png}
-    \caption{Architecture of a feedforward neural network illustrating the forward pass of activations and the backward propagation of error adjustments for weight optimization. Adapted from GeeksforGeeks.}
-    \label{fig:backpropagation}
-\end{figure}
+An Artificial Neural Network (ANN) is a set of simple units, called neurons, joined by weighted connections. Each neuron adds up its inputs $x_i$, each multiplied by the weight $w_i$ of its connection, together with a bias $b$, and passes the result through an activation function $\varphi$, such as the sigmoid:
 
-As illustrated in Figure~\ref{fig:backpropagation}, training operates in four phases:
+\begin{equation}
+    y = \varphi\Bigl(\sum_i w_i x_i + b\Bigr).
+\end{equation}
 
-\begin{enumerate}
-    \item \textbf{Forward pass:} the input propagates forward through the network's layers. Each node applies a weighted sum and a nonlinear function until the final layer outputs a prediction.
-    \item \textbf{Error calculation:} a loss function measures the discrepancy (the error) between the prediction and the ``ground truth'' provided by the training dataset.
-    \item \textbf{Backward pass:} the algorithm computes the gradient of the loss and moves backward through the network, assigning to each weight and bias its share of the error.
-    \item \textbf{Optimizer step:} an optimizer uses these gradients to update the weights so that the next prediction improves.
-\end{enumerate}
+The neurons are usually organised in an input layer, one or more hidden layers and an output layer. In a feedforward network the signal only moves from the inputs to the outputs, while a recurrent network also has connections that go back, which give it a memory of the previous time steps. The arrangement of neurons and connections is called the topology of the network.
 
-Gradient descent is very powerful for supervised tasks such as image classification, but it has two requirements: it needs a large set of labelled examples to compute the loss, and it requires differentiable activation functions to compute the gradients.
+The standard method for training ANNs is the backpropagation algorithm \cite{rumelhart1986}. In its classical, supervised form, the network makes a prediction for an example whose correct output is known, a loss function measures the error, and the gradient of this loss is propagated backwards through the network so that an optimiser can adjust each weight and bias to reduce the error. Gradient descent is very powerful for supervised tasks such as image classification, but it has two requirements: it needs a large set of labelled examples to compute the loss, and it requires differentiable activation functions to compute the gradients.
 
-In dynamic control problems, such as autonomous robotics or video games like Super Mario Bros, there is no dataset of ``perfect moves''. The agent only receives a sparse reward that tells it, after the fact, how well it did. Backpropagation can still be applied in this setting, as deep reinforcement learning shows \cite{mnih2015human}, but it then needs a very large number of environment interactions and still requires differentiable networks. Neuroevolution (NE) is an alternative that avoids gradients altogether.
+\subsection{Reinforcement learning}
+\label{sec:bg-rl}
 
-Neuroevolution applies the principles of natural selection to neural networks. Instead of training a single network, it uses a Genetic Algorithm (GA) to maintain a ``population'' of candidate networks. Each network is evaluated in the environment and receives a score called its \emph{fitness}. The weakest networks are discarded, while the best ones are selected to produce the next generation through \emph{crossover} (combining the genes of two parents) and \emph{mutation} (random changes to weights or structure). Since fitness is computed only from the outcome of an episode, neither gradients nor labelled data are needed.
+In dynamic control problems, such as autonomous robotics or video games like Super Mario Bros, there is no dataset of ``perfect moves''. Reinforcement Learning (RL) studies how to learn in this situation, from the consequences of one's own actions \cite{sutton2018}. The learner, called the \emph{agent}, interacts with an \emph{environment} in a loop. At each time step $t$ the agent observes the state of the environment and chooses an action, and the environment answers with a new state and a number, the \emph{reward} $r_{t+1}$. The rule that the agent follows to choose its actions is called its \emph{policy}. The goal is to find a policy that maximises not the next reward but the total reward over time, usually written as the discounted return
+
+\begin{equation}
+    G_t = \sum_{k=0}^{\infty} \gamma^k r_{t+k+1},
+\end{equation}
+
+where the discount factor $\gamma \in [0,1]$ sets how much future rewards count. In a platform game, for example, the state is the screen, the actions are the buttons, and the reward can be the progress through the level.
+
+Two difficulties of RL are important in this project. First, a reward often arrives some time after the actions that caused it, so the agent must work out which of them deserve the credit. Second, the agent has to discover good actions by trial and error, which requires many interactions with the environment. Deep reinforcement learning represents the policy, or an estimate of the value of each action, with a deep network trained by backpropagation. It can learn to play video games from the pixels of the screen \cite{mnih2015human}, but it needs a very large number of interactions and still requires differentiable networks. An alternative is to search for good policies directly, without gradients, as the next section explains.
+
+\section{Neuroevolution}
+\label{sec:bg-neuroevolution}
+
+\subsection{Genetic algorithms}
+
+Neuroevolution (NE) applies the principles of natural selection to neural networks. Instead of training a single network, it uses a Genetic Algorithm (GA) to maintain a ``population'' of candidate networks, each described by a \emph{genome}. Each network is evaluated in the environment and receives a score called its \emph{fitness}. The weakest networks are discarded, while the best ones are selected to produce the next generation through \emph{crossover} (combining the genes of two parents) and \emph{mutation} (random changes to weights or structure). In an RL problem, the fitness can simply be the total reward of a game, so neither gradients nor labelled data are needed.
 
 \subsection{TWEANNs}
 
@@ -46,11 +55,10 @@ Early neuroevolution systems optimised only the synaptic weights of a network wh
     \label{fig:competing_conventions}
 \end{figure}
 
-As Figure~\ref{fig:competing_conventions} shows, crossing over two functionally equivalent networks with different internal orderings produces offspring that miss information (for example, node C or node A).
-
-These three problems made it hard for TWEANNs to scale to larger tasks. NEAT addresses each of them with one mechanism.
+These three problems made it hard for TWEANNs to scale to larger tasks.
 
 \subsection{NeuroEvolution of Augmenting Topologies (NEAT)}
+\label{sec:neat}
 
 NeuroEvolution of Augmenting Topologies (NEAT) \cite{stanley2002} addresses the limitations above through three mechanisms: crossover based on historical markings, protection of structural innovation through speciation, and incremental growth from minimal structures. Together, they allow evolution to optimise and complexify solutions at the same time.
 
@@ -68,15 +76,15 @@ This marking turns the problem of comparing different topologies into a linear a
 \begin{figure}[!t]
     \centering
     \includegraphics[width=0.75\textwidth]{imaxes/tweanns2.png}
-    \caption[Matching genomes with innovation numbers.]{Crossover with innovation numbers. The numbers at the top of each gene show which genes of the two parents match, so their genomes can be aligned without analysing the topology. Matching genes are inherited randomly; disjoint and excess genes come from the fitter parent (here equal fitness is assumed, so they are inherited randomly too). Reproduced from Figure~4 of~\cite{stanley2002}.}
+    \caption[Matching genomes with innovation numbers.]{Crossover with innovation numbers. The numbers at the top of each gene show which genes of the two parents match, so their genomes can be aligned without analysing the topology. Matching genes are inherited randomly, while disjoint and excess genes come from the fitter parent (here equal fitness is assumed, so they are inherited randomly too). Reproduced from Figure~4 of~\cite{stanley2002}.}
     \label{fig:innovation_numbers}
 \end{figure}
 
-Disjoint and excess genes are inherited from the fitter parent; if both parents have equal fitness, they are inherited randomly. In addition, there is a preset probability that a gene remains disabled in the offspring if it is disabled in either parent. With this alignment, networks of very different sizes and topologies can be recombined without losing track of which gene performs which function.
+Disjoint and excess genes are inherited from the fitter parent. If both parents have equal fitness, they are inherited randomly. In addition, there is a preset probability that a gene remains disabled in the offspring if it is disabled in either parent. With this alignment, networks of very different sizes and topologies can be recombined without losing track of which gene performs which function.
 
 \FloatBarrier
 \subsubsection{Speciation}
-The second mechanism is speciation, also known as niching. When a structural mutation is added, performance often drops temporarily until the new weights are optimised. If the whole population competes in a single pool, these new topologies are driven to extinction by older, simpler networks whose weights are already tuned.
+The second mechanism is speciation, also known as niching, which protects the new structures from the second problem above.
 
 To prevent this, NEAT divides the population into species according to topological similarity, which it measures by using the innovation numbers described above: genomes with many matching genes are placed in the same species, whereas genomes with many disjoint or excess genes are placed in different ones.
 
@@ -87,37 +95,19 @@ The third mechanism concerns how evolution starts. NEAT begins with a population
 
 Growing from minimal structures keeps the search space small at the beginning and tends to produce compact networks, because added complexity must justify itself. It also shows that evolution can optimise and complexify solutions at the same time, in analogy to biological evolution.
 
-\subsubsection{Why NEAT?}
-Gradient-based deep reinforcement learning can play games such as Super Mario Bros, but it needs very large numbers of environment interactions \cite{mnih2015human}. Neuroevolution needs no gradients and no labelled dataset, only a fitness score per episode. Stanley and Miikkulainen \cite{stanley2002} report, through ablation studies and benchmark comparisons on the XOR problem and on double pole balancing, that NEAT was more efficient than the earlier neuroevolution methods they compared against. They attribute this to the three mechanisms above, which together prevent the three problems of TWEANNs.
+The networks that NEAT evolves are conventional ones, with continuous activation functions, and their weights only change from one generation to the next. The next two sections present an alternative to each of these two characteristics.
 
-For these reasons, and because it is the algorithm used in the MarI/O demonstration \cite{sethbling2015mario}, NEAT is chosen in this project to grow the network topology and as the baseline for the subsequent integration of spiking neurons and R-STDP.
+\section{Spiking neural networks}
+\label{sec:bg-snn}
 
-\subsubsection{Limitations}
-Standard NEAT networks rely on continuous activation functions, such as the sigmoid function, whose outputs lie in $[0, 1]$. Because activations are continuous floating-point values, the hardware must perform a Multiply-Accumulate (MAC) operation for every synapse at every time step, even when a node's activation is close to zero.
+\subsection{The biological neuron}
 
-This unconditional computation makes inference energy-intensive, which is a problem for edge-computing scenarios such as autonomous robotics, aerospace applications and Internet-of-Things (IoT) devices, where energy budgets are tight. This motivates replacing the continuous neurons with spiking ones.
+The neurons of the brain do not exchange continuous values, but discrete pulses. A biological neuron has three main parts: the dendrites, which receive input, the soma (cell body), which integrates it, and the axon, which transmits the output \cite{gerstner2014}. When the accumulated voltage at the soma is sufficiently high, the neuron emits an action potential, a brief pulse called a spike. A sequence of spikes over time is a spike train. Spiking Neural Networks (SNNs) are built on these mechanisms \cite{gerstner2014}: their neurons communicate only through spikes, which are binary events, and a neuron that does not spike transmits nothing.
 
-\section{Green AI and Spiking Neural Networks (SNNs)}
+\subsection{The Leaky Integrate-and-Fire model}
+\label{sec:lif}
 
-\subsection{Green AI}
-
-The rapid rise and commercialization of AI and GPAI has been accompanied by growing concern about the computational cost of training and running these systems. Schwartz et al.\ distinguish two research cultures. ``Red AI refers to AI research that seeks to obtain state-of-the-art results in accuracy (or related measures) through the use of massive computational power---essentially `buying' stronger results'' \cite{schwartz2020green}. Green AI, in contrast, advocates for treating computational cost and energy efficiency as evaluation criteria alongside accuracy \cite{schwartz2020green}. This project follows the Green AI view and reports energy as a core metric next to performance.
-
-Schwartz et al.\ describe the cost of producing an AI result $R$ as proportional to the cost of executing the model on one example, the size of the dataset, and the number of hyperparameter experiments:
-
-\begin{equation}
-    \operatorname{Cost}(R) \propto E \cdot D \cdot H,
-\end{equation}
-
-where $E$ is the execution cost for one example, $D$ is the dataset size, and $H$ is the number of experiments.
-
-Conventional networks are expensive to execute in part because they use continuous floating-point weights and activations, so the hardware performs a MAC operation for every active synapse at every time step. The activation function is the nonlinear function that maps a node's weighted input to its output; widely used examples are the sigmoid and the ReLU, both of which produce continuous values.
-
-The biological brain does not operate like an open tap: neurons exchange discrete pulses. A biological neuron has three main parts: the dendrites, which receive input; the soma (cell body), which integrates it; and the axon, which transmits the output \cite{gerstner2014}. When the accumulated voltage at the soma is sufficiently high, the neuron emits an action potential, a brief pulse called a spike. A sequence of spikes over time is a spike train. These mechanisms are the basis of SNNs \cite{gerstner2014}. Because spikes are binary events, a spiking network can in principle replace multiplications by additions and does no transmission when there is no spike. This can be energy-efficient if activity is sparse and the hardware is designed to exploit it, as in neuromorphic processors.
-
-\subsection{SNN fundamentals and the LIF model}
-
-An SNN needs a mathematical model of the neuron. In this project it is the Leaky Integrate-and-Fire (LIF) model \cite{gerstner2014}. As its name indicates, it has three stages: integrate, leak and fire. First, the neuron accumulates the input from incoming spikes, which raises its membrane potential (integration). Second, the membrane is not a perfect integrator: if input spikes do not arrive often enough, the potential decays back toward its resting value (leak). Finally, when the potential reaches a threshold, the neuron emits a binary spike and its potential is reset to a baseline value (fire). In the proposed architecture, each continuous node generated by NEAT is replaced by an LIF neuron.
+An SNN needs a mathematical model of the neuron. The one used in this project is the Leaky Integrate-and-Fire (LIF) model \cite{gerstner2014}. As its name indicates, it has three stages: integrate, leak and fire. First, the neuron accumulates the input from incoming spikes, which raises its membrane potential (integration). Second, the membrane is not a perfect integrator: if input spikes do not arrive often enough, the potential decays back toward its resting value (leak). Finally, when the potential reaches a threshold, the neuron emits a binary spike and its potential is reset to a baseline value (fire).
 
 The LIF model can be written as an electrical circuit with membrane capacitance $C$, membrane resistance $R$, input current $I(t)$ and membrane potential $u(t)$ \cite{gerstner2014}:
 
@@ -141,42 +131,16 @@ Simulations on a digital computer use a discrete-time version of this model, in 
 
 with $u_t$ reset to $u_{\mathrm{reset}}$ after a spike. The $\max$ keeps the potential from falling below the resting value, which is taken as zero (and equal to the reset value) in the implementation.
 
-Combining NEAT with LIF neurons gives the proposed Spiking-NEAT architecture. This has a consequence for training: spikes are binary events and therefore not differentiable, so such networks cannot be trained directly with standard backpropagation, and gradient-based approaches need workarounds such as surrogate gradients. A Spiking-NEAT architecture therefore requires a learning rule that does not depend on gradients. Reward-modulated plasticity, introduced in Section~\ref{sec:rstdp}, is one such rule.
-
 \subsection{Training spiking networks}
 
-SNNs are difficult to train with standard backpropagation because of the non-differentiable nature of spikes. Surrogate-gradient methods \cite{neftci2019surrogate} address this by replacing the derivative of the spike function with a smooth approximation during the backward pass, which makes gradient-based optimisation possible; however, backpropagation through time requires storing the network's state over many time steps, which makes it costly for continuous, online learning. For an autonomous agent that must adapt while it acts, local learning rules, such as Spike-Timing-Dependent Plasticity (STDP) and its reward-modulated variant, are an attractive alternative, because each synapse is updated using only information available locally.
+SNNs are difficult to train with standard backpropagation because a spike is not differentiable. Surrogate-gradient methods \cite{neftci2019surrogate} address this by replacing the derivative of the spike function with a smooth approximation during the backward pass. However, they require storing the state of the network over many time steps, which makes them costly for an agent that must keep learning while it acts. Two alternatives avoid gradients altogether. One is neuroevolution, which only needs the fitness of each network. The other is the use of local learning rules, in which each connection changes using only the information available at its two ends, as happens in the brain.
 
-Integrating SNNs with neuroevolution is another way to obtain effective networks without gradients. For instance, Qiu et al.\ \cite{qiu2018evolving} applied NEAT to evolve recurrent spiking controllers for nonlinear control problems in continuous domains. In their work, evolution determined the weights and topology of the spiking network, which then stayed fixed during operation. Combining evolved topologies with local plasticity for adaptation within an episode has been explored only on small tasks (Section~\ref{sec:sota-epann}).
-
-\subsection{Theoretical energy estimation}
-\label{sec:energy-estimation}
-
-The energy comparison in this project is limited to arithmetic operations at inference time. A conventional controller is modelled by its Multiply-Accumulate (MAC) operations and its activation-function evaluations, while the spiking controller is modelled by its Synaptic Operations (SynOps), its membrane updates and the input encoding:
-
-\begin{equation}
-    E_{\mathrm{ANN}} = N_{\mathrm{MAC}} E_{\mathrm{MAC}} + N_{\mathrm{act}} E_{\mathrm{act}},
-\end{equation}
-
-\begin{equation}
-    E_{\mathrm{SNN}} = N_{\mathrm{SynOp}} E_{\mathrm{AC}} + N_{\mathrm{update}} E_{\mathrm{update}} + E_{\mathrm{encoding}}.
-\end{equation}
-
-Here $N_{\mathrm{MAC}}$ is the number of MAC operations, $N_{\mathrm{act}}$ the number of activation-function evaluations, $N_{\mathrm{SynOp}}$ the number of synaptic operations (one accumulate per spike delivered through a synapse), and $N_{\mathrm{update}}$ the number of membrane updates, each with its corresponding energy cost per operation.
-
-Using the commonly cited 45-nm estimates of Horowitz \cite{horowitz2014computing}, a 32-bit floating-point MAC costs approximately $4.6\,\mathrm{pJ}$ and an accumulate (addition) costs approximately $0.9\,\mathrm{pJ}$. The reported efficiency metric is the ratio $E_{\mathrm{SNN}}/E_{\mathrm{ANN}}$, together with the operation counts used to obtain it.
-
-In the SNN, $N_{\mathrm{update}}$ is the total number of membrane updates, in which the potential is multiplied by the leak factor at every time step. Because this requires a multiplication, $E_{\mathrm{update}}$ is conservatively treated as equal to a MAC ($4.6\,\mathrm{pJ}$), which avoids underestimating the SNN cost. Because the SNN processes spikes instead of raw pixel values, the operations needed to convert the observation grid into spike trains over the internal time steps are counted separately as $E_{\mathrm{encoding}}$, summed over the evaluation episode.
-
-The model covers arithmetic only and ignores memory-access costs, even though moving data between memory and the processor typically consumes more energy than arithmetic. The ratio $E_{\mathrm{SNN}}/E_{\mathrm{ANN}}$ should therefore be read as a comparative estimate under explicit assumptions, not as a prediction of power consumption on a specific device.
-
-\section{Synaptic Plasticity and Reward-Modulated Learning}
+\section{Synaptic plasticity and reward-modulated learning}
+\label{sec:bg-plasticity}
 
 \subsection{Spike-Timing-Dependent Plasticity (STDP)}
 
-The conventional architectures discussed so far rely on continuous activation functions and are trained by backpropagation, which computes gradients of a loss function and therefore requires continuous values. The Spiking-NEAT approach uses binary spikes, so gradient descent cannot be applied directly. Relying only on NEAT's random weight mutations between generations is a slow way to tune weights. This project therefore proposes a biologically inspired alternative that adapts the synaptic weights while the agent interacts with the environment.
-
-In biological brains, learning is associated with synaptic plasticity, the ability of connections between neurons to strengthen or weaken depending on their activity. This idea goes back to the Hebbian postulate: if neuron A repeatedly and persistently takes part in firing neuron B, the efficacy of the synapse from A to B increases \cite{hebb1949,gerstner2014}. It is often summarised as ``neurons that fire together wire together''. Spike-Timing-Dependent Plasticity (STDP) is a formalisation in which the weight change depends on the precise timing of spikes. If a presynaptic neuron fires shortly before a postsynaptic neuron, the connection is strengthened (Long-Term Potentiation, LTP); if it fires shortly after, the connection is weakened (Long-Term Depression, LTD).
+In biological brains, learning is associated with synaptic plasticity, the ability of connections between neurons to strengthen or weaken depending on their activity. This idea goes back to the Hebbian postulate: if neuron A repeatedly and persistently takes part in firing neuron B, the efficacy of the synapse from A to B increases \cite{hebb1949,gerstner2014}. It is often summarised as ``neurons that fire together wire together''. Spike-Timing-Dependent Plasticity (STDP) is a formalisation in which the weight change depends on the precise timing of spikes. If a presynaptic neuron fires shortly before a postsynaptic neuron, the connection is strengthened (Long-Term Potentiation, LTP). If it fires shortly after, the connection is weakened (Long-Term Depression, LTD).
 
 For a spike-time difference $s=t_{\mathrm{post}}-t_{\mathrm{pre}}$, a standard pair-based STDP learning window is
 
@@ -195,7 +159,7 @@ Standard STDP is unsupervised: it considers only the relative timing of spikes a
 \subsection{Reward-Modulated STDP (R-STDP)}
 \label{sec:rstdp}
 
-Reward-modulated STDP (R-STDP) addresses this limitation by adding a reward signal \cite{mozafari2018,izhikevich2007,florian2007,legenstein2008,fremaux2016}. It addresses the \emph{distal reward problem}: a reward usually arrives some time after the spikes that caused it, so the network must remember which synapses were recently active. R-STDP expands standard STDP into a three-factor learning rule, whose factors are the presynaptic activity, the postsynaptic activity and a global neuromodulatory signal that plays a role similar to dopamine in biological brains. When a presynaptic and a postsynaptic spike occur in sequence, STDP does not change the weight immediately: it updates a temporary \emph{eligibility trace} on that synapse. The weight changes only when the neuromodulatory signal arrives, in proportion to the trace. If the agent receives more reward than expected, the traced synapses are strengthened; if it receives less than expected, they are weakened \cite{mozafari2018}. In this way, the learning is guided by the outcome of the agent's behaviour and not only by spike timing.
+Reward-modulated STDP (R-STDP) addresses this limitation by adding a reward signal \cite{mozafari2018,izhikevich2007,florian2007,legenstein2008,fremaux2016}. It addresses the \emph{distal reward problem}: a reward usually arrives some time after the spikes that caused it, so the network must remember which synapses were recently active. R-STDP expands standard STDP into a three-factor learning rule, whose factors are the presynaptic activity, the postsynaptic activity and a global neuromodulatory signal that plays a role similar to dopamine in biological brains. When a presynaptic and a postsynaptic spike occur in sequence, STDP does not change the weight immediately: it updates a temporary \emph{eligibility trace} on that synapse. The weight changes only when the neuromodulatory signal arrives, in proportion to the trace. If the agent receives more reward than expected, the traced synapses are strengthened. If it receives less than expected, they are weakened \cite{mozafari2018}. In this way, the learning is guided by the outcome of the agent's behaviour and not only by spike timing.
 
 The eligibility trace and the reward-modulated weight update can be expressed as
 
@@ -211,6 +175,28 @@ where $F_{ij}(t)$ is the instantaneous pre-post STDP contribution of the synapse
     d(t) = R(t)-\langle R\rangle
 \end{equation}
 
-is the neuromodulatory reward-prediction error, that is, the difference between the current reward $R(t)$ and its running average $\langle R\rangle$. Positive values strengthen tagged synapses, and negative values weaken them.
+is the neuromodulatory reward-prediction error, that is, the difference between the current reward $R(t)$ and its running average $\langle R\rangle$. Positive values strengthen tagged synapses, and negative values weaken them. R-STDP can therefore be seen as a local form of reinforcement learning: the eligibility trace assigns the credit, and the reward-prediction error tells each synapse whether the recent actions were better or worse than expected.
 
-In summary, the proposed model combines three components: NEAT acts as the architect that builds the network topology starting from minimal structures; LIF neurons are the processing engine, which uses binary spikes and can reduce the number of costly operations; and R-STDP is the teacher, a reward-driven local rule that adapts the synaptic weights during play according to behavioural success and not only spike timing.
+\section{Energy consumption of neural networks}
+\label{sec:bg-energy}
+
+\subsection{Green AI}
+
+The rapid rise and commercialization of AI and GPAI has been accompanied by growing concern about the computational cost of training and running these systems. Schwartz et al.\ distinguish two research cultures. ``Red AI refers to AI research that seeks to obtain state-of-the-art results in accuracy (or related measures) through the use of massive computational power---essentially `buying' stronger results'' \cite{schwartz2020green}. Green AI, in contrast, advocates for treating computational cost and energy efficiency as evaluation criteria alongside accuracy \cite{schwartz2020green}. The same authors describe the cost of producing an AI result as proportional to the cost of executing the model on one example, the size of the dataset and the number of hyperparameter experiments.
+
+This project follows the Green AI view through spiking networks, which act on the first of these factors, the cost of executing the network. In a conventional network, every connection performs a multiplication and an addition at every time step, even when the value it carries is close to zero. In a spiking network, as explained in Section~\ref{sec:bg-snn}, the signals are binary events. A spike can therefore be processed with an addition instead of a multiplication, and a neuron that does not fire transmits nothing. This can save energy if the activity is sparse and the hardware is designed to exploit it, as in neuromorphic processors.
+
+\subsection{Theoretical energy estimation}
+\label{sec:energy-estimation}
+
+The energy of a network can be estimated from the arithmetic operations that it performs at inference time, that is, while it is being used. Each network is modelled by the number of operations of each type, multiplied by the energy cost of that type of operation:
+
+\begin{equation}
+    E = \sum_{k} N_k E_k,
+\end{equation}
+
+where $N_k$ is the number of operations of type $k$ and $E_k$ their cost. A conventional network is dominated by Multiply-Accumulate (MAC) operations, one per connection at every time step, whereas a spiking network performs Synaptic Operations (SynOps), a single accumulate for each spike delivered through a connection, plus an update of the membrane potential of each neuron at every time step.
+
+Using the commonly cited 45-nm estimates of Horowitz \cite{horowitz2014computing}, a 32-bit floating-point MAC costs approximately $4.6\,\mathrm{pJ}$ and an accumulate (addition) costs approximately $0.9\,\mathrm{pJ}$. Since a membrane update multiplies the potential by the leak factor, it is conservatively priced as a MAC, which avoids underestimating the cost of the SNN. The efficiency of the spiking network is reported as the ratio $E_{\mathrm{SNN}}/E_{\mathrm{ANN}}$ between the estimated energies of the two networks, together with the operation counts used to obtain it. The exact operations counted for each network, including those of R-STDP, are given in Section~\ref{sec:design-energy}.
+
+The model covers arithmetic only and ignores memory-access costs, even though moving data between memory and the processor typically consumes more energy than arithmetic. The ratio $E_{\mathrm{SNN}}/E_{\mathrm{ANN}}$ should therefore be read as a comparative estimate under explicit assumptions, not as a prediction of power consumption on a specific device.

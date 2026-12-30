@@ -1,2 +1,17 @@
-\chapter{Conclusións}
-\label{chap:conclusions}
+\chapter{Conclusions}
+\label{ch:conclusions}
+
+% To write last: conclusions, then a section with the future work collected below.
+%
+% Future work, ideas collected while writing:
+% - Encoding (5.3): give object types different input values (e.g. enemies vs solid tiles), so the agent can
+%   tell a Goomba from a brick; MarI/O may have done this (check its script before citing). Also a finer grid
+%   and ignoring decorative scenery (clouds, bushes, hills).
+% - Parameters (5.3-5.5): the leak 0.9, trace fade 0.8, eligibility fade 0.95, reward scale 15, expected-reward
+%   rate 0.05 and the 20% cell threshold were set after one or two tests; a systematic sweep could improve them.
+% - Training (5.6): the solved check (6 of 8 extra starts) and the 3 games per generation were not tuned; a more
+%   permissive check might let more runs finish as solved (trade-off: less robust winners).
+% - Energy (5.7): ~96% of the SNN's estimated energy is membrane updates (one per neuron per frame). A neuron that
+%   receives no spike only decays (x0.9), so its potential could be computed lazily, like the traces: same games,
+%   only re-evaluation needed, possibly a large cut. Caveat: the potential readout (Control, R-STDP) reads every
+%   output every frame. TO DISCUSS with the user when we return to 5.7.

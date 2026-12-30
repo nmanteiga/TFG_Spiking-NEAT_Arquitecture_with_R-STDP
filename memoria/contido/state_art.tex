@@ -2,7 +2,7 @@
 \label{ch:sota}
 
 This chapter positions the proposed Spiking-NEAT controller with R-STDP against existing work.
-Because the project draws on several research communities, the review is organised around four questions: how game-playing controllers are learned (with or without gradients), what computational substrate they use (conventional or spiking networks), whether they use local plasticity, and whether their energy cost is analysed.
+Because the project draws on several research communities, the review is organised around four aspects: how game-playing controllers are learned (with or without gradients), what computational substrate they use (conventional or spiking networks), whether they use local plasticity, and whether their energy cost is analysed.
 Sections~\ref{sec:sota-games} to~\ref{sec:sota-energy} review each area, and Section~\ref{sec:sota-gap} compares the works and states the research gap.
 
 \section{Game-playing controllers}
@@ -17,17 +17,17 @@ This approach trains deep networks by backpropagation and is data-hungry: DQN, f
 The computational cost is paid mostly during training, but the resulting controller is a dense floating-point network that is evaluated at every decision step.
 
 \paragraph{Neuroevolution.}
-Evolutionary methods optimise a population of controllers using only episode-level fitness, so they need neither gradients nor labelled data.
+Evolutionary methods optimise a population of controllers using only a fitness score per game or trial, so they need neither gradients nor labelled data.
 Hausknecht et al.~\cite{hausknecht2014atari} compared four neuroevolution algorithms, among them NEAT and HyperNEAT, on 61~Atari games with different state representations.
 They found that direct encodings such as NEAT worked best with compact state representations, whereas the indirect encoding of HyperNEAT scaled to the raw screen.
-Later work showed that simple genetic algorithms”, since evolution strategies was Salimans can be competitive with gradient-based deep reinforcement learning for networks with millions of parameters, and Stanley et al.~\cite{stanley2019designing} review the field.
+Later work showed that simple genetic algorithms~\cite{such2017deepne} and evolution strategies~\cite{salimans2017evolution} can be competitive with gradient-based deep reinforcement learning for networks with millions of parameters, and Stanley et al.~\cite{stanley2019designing} review the field.
 
 NEAT~\cite{stanley2002} is the best-known method that evolves network structure together with weights, starting from minimal networks (Chapter~\ref{ch:background}).
 Its application to Super Mario World in the MarI/O demonstration~\cite{sethbling2015mario} motivated this project.
 MarI/O is an informal demonstration rather than a controlled study: it is not peer reviewed and reports no baseline or energy analysis.
 It nevertheless shows that topology evolution can discover level-clearing behaviour from a compact tile-based observation, without demonstrations or labelled data.
 
-To summarize, the controllers above are conventional continuous-valued networks evaluated densely at every step; performance is reported as score or distance and, to the best of our knowledge, none of these works reports inference energy.
+To summarize, the controllers above are conventional continuous-valued networks evaluated densely at every step. Performance is reported as score or distance and, to the best of our knowledge, none of these works reports inference energy.
 
 \section{Spiking networks for control}
 \label{sec:sota-snn-control}
@@ -35,14 +35,14 @@ To summarize, the controllers above are conventional continuous-valued networks 
 \paragraph{Gradient-based training.}
 Spikes are not differentiable, but spiking networks can still be trained with backpropagation-style methods through surrogate gradients~\cite{neftci2019surrogate}.
 In control, these ideas have been combined with deep reinforcement learning.
-PopSAN trains a population-coded spiking actor together with a deep critic and was deployed on Intel's Loihi chip; on continuous-control tasks it matched deep actor networks trained with the same algorithms, and the authors report roughly 140 times less energy per inference than a deep actor on a Jetson TX2 for HalfCheetah~\cite{tang2021popsan}.
+PopSAN trains a population-coded spiking actor together with a deep critic and was deployed on Intel's Loihi chip. On continuous-control tasks it matched deep actor networks trained with the same algorithms, and the authors report roughly 140 times less energy per inference than a deep actor on a Jetson TX2 for HalfCheetah~\cite{tang2021popsan}.
 SANSAC replaces the actor of Soft Actor-Critic with a spiking network, keeps standard critics, and reports near-equivalent performance to the conventional actor on a continuous-control benchmark, all on standard hardware and without an energy measurement~\cite{tang2026spiking}.
 In both cases the spiking network is the actor of an actor-critic scheme, trained with surrogate gradients inside gradient-based reinforcement learning.
 
 \paragraph{Evolutionary training.}
 Qiu et al.~\cite{qiu2018evolving} use NEAT to evolve a recurrent spiking controller, built from Izhikevich neurons, for nonlinear control problems in continuous domains.
 They propose two mechanisms for decoding continuous control signals from spikes and report that the spiking controller finds functional solutions significantly faster than sigmoidal networks.
-Their emphasis is on evolving structure and decoding spikes, not on learning during an episode.
+Their emphasis is on evolving structure and decoding spikes, not on learning during operation.
 Pan et al.~\cite{zhang2024brain} evolve brain-inspired modular architectures for spiking networks with a multi-objective algorithm that optimises validation error and total spike count (an energy proxy), but they evaluate on image-classification benchmarks, both static and neuromorphic, rather than on sequential control.
 
 \section{Reward-modulated plasticity in spiking agents}
@@ -51,14 +51,14 @@ Pan et al.~\cite{zhang2024brain} evolve brain-inspired modular architectures for
 Reward-modulated STDP was proposed to solve the distal-reward problem and to implement reinforcement learning in spiking networks~\cite{izhikevich2007,florian2007,legenstein2008}, and Fr\'emaux and Gerstner~\cite{fremaux2016} place it in the general framework of three-factor learning rules (Section~\ref{sec:rstdp}).
 Applications fall into two groups.
 
-In vision, Mozafari et al.~\cite{mozafari2018} train a deep convolutional spiking network with R-STDP in its higher layers, using first-spike latency coding, and recognise MNIST digits without an external classifier; the reward signal depends on whether the network's decision was correct.
+In vision, Mozafari et al.~\cite{mozafari2018} train a deep convolutional spiking network with R-STDP in its higher layers, using first-spike latency coding, and recognise MNIST digits without an external classifier. The reward signal depends on whether the network's decision was correct.
 In control, Bing et al.~\cite{bing2018lane} use R-STDP synapses to learn lane keeping end to end on a Pioneer robot, with input from a neuromorphic vision sensor, and Yang et al.~\cite{yang2025svpg} derive an R-STDP method from the global policy gradient and apply it to vision-based navigation in ViZDoom and to robot-control tasks.
 These works show that R-STDP can learn closed-loop control, so the open question is not whether it can control an agent but under which conditions.
 
 Two limitations recur.
 First, the network structure is chosen by the designer and fixed before learning.
 Second, as Yang et al.\ note, local rules often do not align with the global learning objective, which limits performance~\cite{yang2025svpg}.
-Evolving the structure while using R-STDP only for within-episode adaptation, as proposed here, is a different division of labour between the global and the local learning mechanism.
+Evolving the structure while using R-STDP only for adaptation within each game, as proposed here, is a different division of labour between the global and the local learning mechanism.
 
 \section{Evolved plastic networks}
 \label{sec:sota-epann}
@@ -68,19 +68,33 @@ Soltoggio et al.\ evolved modulatory topologies, that is, networks that decide w
 Later work studied the evolutionary advantages of neuromodulated plasticity in dynamic, reward-based scenarios~\cite{soltoggio2008}, and the field has been surveyed under the name Evolved Plastic Artificial Neural Networks (EPANNs)~\cite{soltoggio2018born}.
 
 A few works bring this idea to spiking networks.
-Lu et al.~\cite{lu2022evolving} use Cartesian genetic programming to evolve the mathematical expressions of plasticity rules for LIF networks and report rules that match or exceed R-STDP baselines on XOR and cart-pole; the network structure is fixed.
-Efe~\cite{efe2021}, in an MSc thesis, applies NEAT to spiking networks and reports that it solves XOR, pole balancing and food chasing but not problems that require adaptation during the agent's lifetime, which are solved after adding dopamine-modulated STDP.
-Pontes-Filho et al.~\cite{pontesfilho2022} propose the NAGI framework, in which a modified NEAT evolves spiking controllers of LIF neurons whose weights adapt during the agent's lifetime through STDP-based rules assigned to each neuron, evaluated on foraging, logic-gate emulation and cart-pole tasks.
+Lu et al.~\cite{lu2022evolving} use Cartesian genetic programming to evolve the mathematical expressions of plasticity rules for LIF networks and report rules that match or exceed R-STDP baselines on XOR and cart-pole, with a fixed network structure.
 
-These are the works closest to this project.
-Their tasks are small (XOR, cart-pole, foraging in simple worlds), their inputs are not pixel-derived, and, to the best of our knowledge, none compares energy against a matched conventional baseline.
+The two works closest to this project combine NEAT, spiking neurons and plasticity.
+Efe~\cite{efe2021}, in an MSc thesis, uses NEAT to evolve networks of Izhikevich neurons.
+With evolution alone, these networks solve XOR, pole balancing and a food-chasing task.
+In a harder version of the last task there are two pills, and which one is good changes at random from one trial to the next, so the agent has to find it out while it plays.
+Two populations are compared on this task, with and without dopamine-modulated STDP, where catching the good or the bad pill releases positive or negative dopamine.
+When the agents can also sense this reward as an input, both populations learn the task.
+When the dopamine only acts on the synapses, the population without plasticity does not improve, whereas the one with plasticity learns.
+This suggests that R-STDP can give an evolved spiking network something that evolution alone cannot.
+
+Pontes-Filho et al.~\cite{pontesfilho2022} evaluate the NAGI framework, in which a modified NEAT evolves controllers made of simplified LIF neurons.
+The genome has no weights: they are drawn at random at the start of each life and then adapted by STDP.
+Evolution chooses the topology, whether each hidden neuron is excitatory or inhibitory, and which of four STDP rules each neuron follows.
+The controllers are tested on food foraging, logic gates and cart-pole, with conditions that change during the life of the agent, such as which food is edible or the length of the pole, and the best ones also work with logic gates and pole lengths that they had not seen during evolution.
+The main difference from this project is the role of the reward.
+In NAGI it does not modulate the plasticity: in foraging and logic gates it reaches the network as one more input, and in cart-pole there is no reward signal.
+
+Both works leave open the questions that this project studies.
+Their tasks are small (XOR, cart-pole, foraging in simple worlds), their inputs are not pixel-derived, and neither of them reports the energy of its networks or compares them with a conventional NEAT baseline.
 
 \section{Energy-aware evaluation and neuromorphic hardware}
 \label{sec:sota-energy}
 
 Green~AI~\cite{schwartz2020green} argues that computational cost should be reported alongside accuracy.
 At the hardware level, the energy of an operation depends strongly on its type: in the widely cited 45-nm estimates of Horowitz~\cite{horowitz2014computing}, a 32-bit floating-point multiply-accumulate costs several times more than an accumulate, and memory access costs more than arithmetic.
-Neuromorphic processors such as Loihi~\cite{davies2018loihi} implement event-driven spiking computation with on-chip learning; Davies et al.~\cite{davies2021} survey results obtained on this platform.
+Neuromorphic processors such as Loihi~\cite{davies2018loihi} implement event-driven spiking computation with on-chip learning. Davies et al.~\cite{davies2021} survey results obtained on this platform.
 
 Energy claims for spiking networks are of two kinds: measurements on neuromorphic hardware, as in the PopSAN work above, and operation-count models evaluated on conventional hardware.
 The second kind is easy to apply, and it is the approach adopted in this project (Section~\ref{sec:energy-estimation}), but it ignores memory and communication costs.
@@ -91,12 +105,12 @@ Its results should therefore be read as comparative estimates between two models
 
 Table~\ref{tab:related-work} compares the works reviewed along the dimensions introduced at the start of the chapter.
 
-\begin{table}[t]
+\begin{table}[!t]
   \centering
   \footnotesize
   \setlength{\tabcolsep}{4pt}
   \renewcommand{\arraystretch}{1.15}
-  \caption{Positioning of related work. ``n/r'': not reported in the cited work. ``Local plasticity'' means that weights change through local (STDP-type) rules; it does not indicate whether learning continues after deployment.}
+  \caption{Positioning of related work. ``n/r'': not reported in the cited work. ``Local plasticity'' means that weights change through local (STDP-type) rules. It does not indicate whether learning continues after deployment.}
   \label{tab:related-work}
   \newcolumntype{Y}{>{\raggedright\arraybackslash}X}
   \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.9cm}>{\raggedright\arraybackslash}p{1.5cm}Y>{\raggedright\arraybackslash}p{1.2cm}Y>{\raggedright\arraybackslash}p{1.7cm}@{}}
@@ -118,7 +132,7 @@ Table~\ref{tab:related-work} compares the works reviewed along the dimensions in
     Efe~\cite{efe2021} & SNN & Topology (NEAT), dopamine-modulated STDP & Yes & XOR, pole balancing, foraging & n/r \\
     Pontes-Filho et al.~\cite{pontesfilho2022} & SNN & Modified NEAT, STDP-based rules & Yes & Foraging, logic gates, cart-pole & n/r \\
     \midrule
-    \textit{This work} & SNN (LIF) & NEAT topology and initial weights; R-STDP within episodes & Yes & Super Mario Bros (pixel-derived input) & Estimated \\
+    \textit{This work} & SNN (LIF) & NEAT topology and initial weights, R-STDP within games & Yes & Super Mario Bros (pixel-derived input) & Estimated \\
     \bottomrule
   \end{tabularx}
 \end{table}
@@ -128,10 +142,24 @@ First, gradient-free game-playing agents use conventional networks and do not an
 Second, spiking controllers are either trained offline with global, gradient-based methods, or evolved without lifetime adaptation, whereas R-STDP controllers adapt through local rules but with a structure fixed by the designer.
 Third, the few works that combine evolution, spiking dynamics and plasticity are evaluated on small tasks, without pixel-derived input and without an energy comparison against a matched conventional baseline.
 
-To the best of our knowledge, no existing work combines (i)~NEAT-style structural evolution, (ii)~LIF dynamics and (iii)~R-STDP adaptation within an episode in a sequential platform game with pixel-derived input, and compares it with a matched NEAT baseline using an explicit inference-energy model.
-This project addresses that gap through the following questions, which the experiments of this work will answer:
-\begin{enumerate}
-  \item Can a topology-evolved spiking controller with R-STDP reach at least 90\% of the baseline performance, with no more than 10\% additional completion time, on Level~1-1?
-  \item How does its estimated inference energy compare with that of the NEAT baseline under the operation-count model of Section~\ref{sec:energy-estimation}?
-  \item How much does R-STDP contribute beyond evolution alone? This is examined through ablations (R-STDP disabled; Lamarckian write-back).
+To the best of our knowledge, no existing work combines (i)~NEAT-style structural evolution, (ii)~LIF dynamics and (iii)~R-STDP adaptation during play in a sequential platform game with pixel-derived input, and compares it with a matched NEAT baseline using an explicit inference-energy model.
+
+This combination is worth studying for more than its novelty, because each component covers a limitation of the others.
+The R-STDP controllers of Section~\ref{sec:sota-rstdp} depend on a structure chosen by hand, which NEAT can find by itself.
+Evolved networks with fixed weights cannot react to anything that changes during a game, which R-STDP allows, as the work of Efe shows on a small task.
+Finally, both NEAT and R-STDP can work on spiking neurons, whose cost is lower than that of conventional ones when activity is sparse.
+Together, they could give controllers that design themselves, adapt while they act and use little energy, which is what an autonomous robot or a sensor that runs on a battery needs.
+
+It is not evident, however, that these advantages survive outside small tasks.
+A platform game has a larger input, lasts longer and gives rewards that depend on long sequences of actions.
+Learning while playing also has a cost, since every change in a synapse is an operation, so it could cancel the energy that the spikes save.
+Without an energy model and a matched baseline, this cost remains hidden.
+Knowing whether the adaptation is worth its energy is therefore useful whether the answer is positive or negative.
+
+This project addresses the gap through four questions, each linked to the objectives of Chapter~\ref{ch:introduction}:
+\begin{enumerate}[label=\textbf{Q\arabic*.}, leftmargin=*]
+  \item \textbf{Performance} (\ref{obj:baseline} and \ref{obj:spiking}). Can a spiking controller evolved with NEAT reach a performance comparable to that of the standard NEAT baseline on Level~1-1?
+  \item \textbf{Learning} (\ref{obj:plasticity}). How much does R-STDP contribute beyond evolution alone? This is examined by comparing agents with and without R-STDP, and by testing a Lamarckian variant.
+  \item \textbf{Energy} (\ref{obj:efficiency}). How does the estimated inference energy of the spiking controllers, with and without learning, compare with that of the baseline under the operation-count model of Section~\ref{sec:energy-estimation}?
+  \item \textbf{Generalisation} (\ref{obj:robustness}). Do the agents keep their performance from different starting states and on a level that they have never seen?
 \end{enumerate}

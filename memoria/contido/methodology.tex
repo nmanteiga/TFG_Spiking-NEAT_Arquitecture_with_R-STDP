@@ -1,0 +1,59 @@
+\chapter{Methodology}
+\label{ch:methodology}
+
+This chapter describes how the work was organised. Section~\ref{sec:met-method} explains the work method, Section~\ref{sec:met-tools} the tools used to manage the project, Section~\ref{sec:met-planning} the planning and how it changed, and Section~\ref{sec:met-resources} the resources that were needed.
+
+\section{Work method}
+\label{sec:met-method}
+
+The project followed an iterative and incremental methodology based on experimentation. Each component was built on the previous one and validated before continuing: first the standard NEAT, then the spiking network and finally R-STDP. In this way, each result can be compared with the previous version.
+
+Every iteration followed the same steps: implementing a change, training the agents with several random seeds, evaluating the winners and analysing the results. The conclusions of one iteration decided the next one. These iterations are the stages described in Section~\ref{sec:exp-stages}.
+
+The experiments were designed to be controlled and reproducible. The random seeds are fixed, all the groups of the final comparison share the same training protocol and tests, and the assumptions of the energy model are documented and checked with sensitivity variants (Section~\ref{sec:design-energy}).
+
+Progress was reviewed in meetings with the two supervisors, where the results were discussed and the next steps were agreed. They took place about twice a month until October and about once a month from November. Since the training runs lasted days or weeks, the meetings were arranged around their results, and most of this document was written while they were running.
+
+\section{Project management tools}
+\label{sec:met-tools}
+
+The code and this document were managed with Git and GitHub, with a separate branch for the development of R-STDP. Every training run saves its log, its checkpoints and its winner, so any result can be traced back to the run that produced it. The long runs were launched over SSH on remote machines, while the evaluation and the analysis were done on the laptop (Section~\ref{sec:exp-hardware}). This document was written in LaTeX and shared with the supervisors through Overleaf.
+
+\section{Planning}
+\label{sec:met-planning}
+
+The work was divided into the eight phases of the preliminary project (Table~\ref{tab:phases}). Several of them overlapped, because the analysis of each stage decided what to implement and test in the next one.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Phases of the project (August 2026 to February 2027). \textbf{<- review at the end of January, the code of the low-cost learning was written at the end of December}}
+  \label{tab:phases}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}Xl@{}}
+    \toprule
+    & Phase & Dates \\
+    \midrule
+    1 & Study of the state of the art & Mid-August to October \\
+    2 & Standard NEAT and image preprocessing & September \\
+    3 & Spiking network, encoding and energy model & September to October \\
+    4 & Baseline experiments (stage 1) & 28 September to 28 October \\
+    5 & Implementation of R-STDP & Late October \\
+    6 & Experiments with R-STDP (stages 2 to 6) & 30 October to January \\
+    7 & Statistical analysis and conclusions & October to January \\
+    8 & Writing of this document and preparation of the defence & September to February \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+The experiments took longer than expected, for four reasons. First, the baseline experiments were repeated after an error was found in the encoding. Second, the server went out of service in November, so training moved to a desktop PC. Third, the groups had not been trained under the same conditions, and a fair comparison needed a new stage in which all of them were trained again. Fourth, the limit of 500 generations proved too low for some runs, so it was extended to 1000 in the final comparison (Section~\ref{sec:exp-stages}).
+
+The preliminary project also considered Zeus as a second tool to check the energy measurements of CodeCarbon. It was not used in the end. On a processor, both tools read the same counters (RAPL), so Zeus would not have given an independent measurement.
+
+\section{Resources}
+\label{sec:met-resources}
+
+No equipment was bought for the project. It used the three machines of Table~\ref{tab:machines}: a laptop and a desktop PC that were already available, and a laboratory server provided by the supervisors. No graphics card was needed, and all the libraries are free to use.
+
+The dedication was three to four hours per working day from mid-August to October, and one to two hours from the last week of November, after a pause for an exam. This is about 280 hours in total. \textbf{<- check the total before submitting}
+
+The main consumption of the project was the electricity used for training, since the runs kept a processor working for weeks. For example, the processor of the desktop PC used about 28~kWh in the 16 days of stage 3, according to its energy counter. \textbf{<- add the total of all the stages after stage 6}

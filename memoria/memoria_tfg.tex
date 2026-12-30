@@ -9,8 +9,8 @@
 %\def\lingua{esp} % descomenta esta liña se redactarás a memoria en español
 \def\lingua{eng} % descomenta esta liña se redactarás a memoria en inglés
 \def\nome{Naiara Manteiga Cendón}                             % substitúe aquí o teu nome
-\def\nomedirectorA{Outro Nome Completo}              % substitúe aquí o nome de quen dirixe
-%\def\nomedirectorB{Outro Nome Completo}             % duplica esta liña máis veces se o precisas, cambiando
+\def\nomedirectorA{Verónica Bolón Canedo}            % substitúe aquí o nome de quen dirixe
+\def\nomedirectorB{Carlos Eiras Franco}              % duplica esta liña máis veces se o precisas, cambiando
                                                      % a letra final (A, B, C, D...): úsanse na portada.tex
 \def\titulo{Lifelong Adaptation in Minimal Structures: A Spiking-NEAT Architecture with R-STDP} % substitúe aquí o título do teu TFG
 %\def\titulacion{gced}                               % descomenta esta liña e comenta a seguinte se es estudante do GCED
@@ -31,7 +31,7 @@
 % Lista de paquetes potencialmente interesantes (uso baixo demanda)
 
 % \usepackage{alltt}       % proporciona o entorno alltt, semellante a verbatim pero que respecta comandos
-% \usepackage{enumitem}    % permite personalizar os entornos de lista
+\usepackage{enumitem}    % permite personalizar os entornos de lista
 % \usepackage{eurofont}    % proporciona o comando \euro
 % \usepackage{float}       % permite máis opcións para controlar obxectos flotantes (táboas, figuras)
 % \usepackage{hhline}      % permite personalizar as liñas horizontais en arrays e táboas
@@ -45,6 +45,14 @@
 % \usepackage{subcaption}  % permite a inclusión de varias subfiguras nunha figura
 % \usepackage{tabu}        % permite táboas flexibles
   \usepackage{tabularx}    % permite táboas con columnas de anchura determinada
+  \usepackage[chapter]{algorithm} % contorno flotante para algoritmos (pseudocódigo), numerados por capítulo
+  \usepackage{algpseudocode} % sintaxe do pseudocódigo (algorithmicx)
+  \algrenewcommand\algorithmicrequire{\textbf{Input:}}
+  \algrenewcommand\algorithmicensure{\textbf{Output:}}
+\setmonofont{Inconsolatazi4-Regular.otf}[BoldFont=Inconsolatazi4-Bold.otf, Scale=MatchLowercase] % fonte de código máis compacta ca Libertine Mono (borrar esta liña para volver á orixinal)
+\setlength{\emergencystretch}{3em} % evita liñas que saen á marxe cando unha palabra non se pode dividir
+% nota visible no PDF para o que falta por completar (eliminar todas antes da entrega: buscar \pending)
+\newcommand{\pending}[1]{\par\medskip\noindent\fcolorbox{udcpink}{udcpink!8}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\small\textbf{Pending:} #1}}\par\medskip}
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 % Corpo                                                                        %
@@ -83,9 +91,11 @@
  \include{contido/introducion}
  \include{contido/background}
  \include{contido/state_art}
+ \include{contido/methodology}
  \include{contido/design}
  \include{contido/experiment}
- % \include{contido/conclusions}
+ \include{contido/results}
+ \include{contido/conclusions}
 
  %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
  % Apéndices, glosarios e bibliografía  %

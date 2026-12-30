@@ -1,0 +1,134 @@
+\chapter{Experimental Setup}
+\label{ch:experiment}
+
+This chapter describes how the experiments were carried out. Section~\ref{sec:exp-hardware} presents the machines and the software. Section~\ref{sec:exp-stages} goes through the seven stages of the project, from the first checks to the final comparison, and explains why the training conditions changed along the way. Section~\ref{sec:exp-parameters} lists the parameters of the final comparison, and Section~\ref{sec:exp-statistics} explains how the groups are compared and when a spiking agent is considered comparable to the ANN. The results are presented in Chapter~\ref{ch:results}.
+
+\section{Hardware and software}
+\label{sec:exp-hardware}
+
+The project was developed on three machines (Table~\ref{tab:machines}). The first checks of stage 0 were made on a laptop. Training then ran on two Linux machines: a laboratory server in stages 1 and 2, and a desktop PC from stage 3 onwards, after the server went out of service. All the runs of the final comparison (stages 5 and 6) are therefore trained on the same machine. The trained agents were copied back to the laptop, where all the evaluations and statistical tests were run. Each training run uses a single processor core and no graphics card, so the runs of a stage were launched in parallel, between 10 and 20 at a time. In the development stages a run lasted up to 16 days, depending on how soon the level was solved.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Machines used in the project.}
+  \label{tab:machines}
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}p{2.4cm}ll>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Machine & Processor & Memory & System & Use \\
+    \midrule
+    Laptop (MacBook Air) & Apple M1 & 8 GB & macOS & Stage 0, evaluation and statistics \\
+    Laboratory server & Intel Core i7-12700K & 64 GB & Ubuntu 22.04 & Training, stages 1 and 2 \\
+    Desktop PC & AMD Ryzen 5 5600X & 16 GB & Ubuntu 22.04 & Training, stages 3, 5 and 6 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+All the programs run on Python 3.13. The main libraries are gym-super-mario-bros 9.1.0 and nes-py 9.0.1 (emulator), neat-python 2.0.0 (evolution), OpenCV 4.13.0 (encoding), NumPy 2.3.5, SciPy 1.16.3 (statistical tests) and CodeCarbon 3.3.1 (training energy). The exact versions are listed in \texttt{requirements.txt}.
+
+Training energy (Section~\ref{sec:design-training}) is compared only between runs of the same stage, because the stages used different machines and different numbers of parallel runs. CodeCarbon reads the energy counter of the processor (RAPL), which measures the whole processor and not a single run. Since many runs train in parallel, this energy is divided between them in proportion to the processor time used by each one. In stage 1 the counter could not be read, so its training energy is only an estimate based on the load of the processor, and in stage 2 the energy of the first four days is missing from the 12 runs that were interrupted and resumed. \textbf{<- divide the energy in stats.py when stage 5 is done}
+
+\section{Stages of the project}
+\label{sec:exp-stages}
+
+The experiments were carried out in seven stages (Table~\ref{tab:stages}). Stages 0 to 4 are the development stages: the system was built and tested step by step, and each stage revealed errors or unequal conditions that the next one corrected. Stages 5 and 6 are the final comparison, in which every group is trained under the same protocol. Chapter~\ref{ch:results} shows the results of both, but the conclusions are drawn from the final comparison. This was decided before the results of stage 5 were known.
+
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \caption{Stages of the project (2026). The last column is the duration, in days, of the runs that reached the maximum number of generations. \textbf{<- complete when stages 5 and 6 are done}}
+  \label{tab:stages}
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{1.9cm}>{\raggedright\arraybackslash}p{2.1cm}>{\raggedright\arraybackslash}p{1.6cm}l@{}}
+    \toprule
+    Stage & Dates & Groups (runs) & Games per genome & Solved when it wins & Maximum generations & Days \\
+    \midrule
+    0 & 4--21 Sep & First checks & -- & -- & -- & -- \\
+    1 & 28 Sep--4 Oct & ANN, SNN (5 each) & 1, fixed start & that game & none & all solved, up to 6 \\
+      & 23--28 Oct & ANN, SNN (5 each) & 1, fixed start & that game & 1500 & 3--5 \\
+    2 & 30 Oct--11 Nov & R-STDP, Control, Lamarckian (5 each) & 2, random starts & at least one & 1500 & 9--12 \\
+    3 & 24 Nov--10 Dec & R-STDP (10), Lamarckian (5) & 2, random starts & both & 1500 & 11--16 \\
+    4 & 11 Dec & No new training & -- & -- & -- & -- \\
+    5 & from 11 Dec & ANN, SNN, Control, R-STDP (5 each) & 3, same starts for all & all three, and 6 of 8 extra & 500, extended to 1000 & about 11 for 500 \\
+    6 & after stage 5 & R-STDP (5 more), low-cost learning & as in stage 5 & as in stage 5 & 500, extended to 1000 & \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\paragraph{Stage 0 (4 to 21 September).} Standard NEAT and Spiking-NEAT were implemented and checked on level 1-1. Both could play the level, with the $13 \times 13$ grid as input and one output for each of the 12 button combinations, which became the basis of the project.
+
+\paragraph{Stage 1 (28 September to 4 October, and 23 to 28 October).} This was the first comparison between the ANN and the SNN, with five runs each. Every genome played one game per generation, always from the same start. In the first version, the encoding reacted to the bright sky instead of the objects (Section~\ref{sec:design-encoding}). The runs were therefore repeated with the current encoding, a population of 300 instead of 100, and a limit of 1500 generations. The first version had no limit, and one run had needed 6751. One of the repeated ANN runs was copied before its last generation had finished, so its winner was recovered from a checkpoint. The energy model and the statistical tests were also added. This stage raised a new doubt: since the game is deterministic, an agent could win by memorising a sequence of buttons. The 31-start test (Section~\ref{sec:design-evaluation}) was created to check this.
+
+\paragraph{Stage 2 (30 October to 11 November).} R-STDP was added and tested with three groups of five runs: R-STDP, Control and Lamarckian. Each genome played two games from random starts. Four problems were found. The evolved learning rates were very small (median 0.014), so the weights hardly changed during a game. A run counted as solved after winning only one of the two games, which could be due to a lucky start. An error in the code saved the Lamarckian winners with the wrong weights. Finally, the ANN and the SNN had been trained from a fixed start and the new groups from random ones, so they had not learned the same task.
+
+\paragraph{Stage 3 (24 November to 10 December).} The first three problems were corrected: the learning rate could now reach 1 instead of 0.1, both games had to be won, and the Lamarckian winners kept the right weights. R-STDP was trained in ten runs instead of five, because with five pairs the Wilcoxon test cannot give a p-value below 0.0625. The learning ablation (Section~\ref{sec:design-evaluation}) was also added. The fourth problem remained, since the ANN and the SNN were still those of stage 1.
+
+\paragraph{Stage 4 (11 December).} No new agents were trained. The lazy computation of the traces reduced the cost of R-STDP without changing its games (Section~\ref{sec:design-rstdp}). The lifelong test (Section~\ref{sec:design-evaluation}) showed that performance collapses when the learned weights are kept from one game to the next. This result motivates the more selective learning of stage 6.
+
+\paragraph{Stage 5 (from 11 December) <- add the end date.} The ANN, SNN, Control and R-STDP groups were trained again from the beginning with the common protocol of Section~\ref{sec:design-training}, with five runs each. A single program replaced the separate scripts of the earlier stages, all the genomes of a generation play the same three starts, and a solved genome must pass an extra check.
+
+The limit was lowered to 500 generations for lack of time. The runs had become longer in every stage, up to 16 days in stage 3 (Table~\ref{tab:stages}). In stage 5, with three games per genome and 20 runs in parallel, one generation takes about 32 minutes, so 500 generations take about 11 days, while 1500 would have taken more than a month. The limit is the same for every group, and it allows as many games as the 1500 generations of stage 1, which had one game per genome. It is, however, a limitation: between 23 October and stage 3, 8 of the 18 runs that solved the level had needed more than 500 generations, including the three ANN runs that solved it. Seven of these eight had solved it by generation 1000.
+
+For this reason, the runs of stages 5 and 6 that have not solved the level after 500 generations continue up to 1000. The extension is the same for every group. It was decided on 20 December, when 3 of the 20 runs of stage 5 had already solved the level (two SNN and one R-STDP) and none had been evaluated. The results at 500 generations are the main comparison, and the results at 1000 are reported separately. \textbf{<- update when the extension is done}
+
+\paragraph{Stage 6 <- to be filled after stage 6.} Five more R-STDP runs and a low-cost learning group, with the protocol of stage 5.
+
+\section{Final parameters}
+\label{sec:exp-parameters}
+
+Table~\ref{tab:parameters} lists the parameters of the final comparison. The NEAT parameters are the same for every group, except for the bias, which only the ANN uses, and the learning rate, which only affects R-STDP. They have not changed since the second version of stage 1, and only the learning rate and the training conditions did (Table~\ref{tab:stages}).
+
+The NEAT values follow the example configuration of neat-python for the XOR problem~\cite{neat_python}, with five changes: the population is 300 instead of 150, the networks can be recurrent, they start without connections, the probability of removing a connection is 0.2 instead of 0.5, and the standard deviation of the weight mutations is 1.0 instead of 0.5.
+
+\begin{table}[htbp]
+  \centering
+  \footnotesize
+  \caption{Parameters of the final comparison. $\mathcal{N}(\mu,\sigma)$ is a normal distribution with mean $\mu$ and standard deviation $\sigma$ (sd). The mutation values are probabilities.}
+  \label{tab:parameters}
+  \begin{tabular}{@{}ll@{}}
+    \toprule
+    Parameter & Value \\
+    \midrule
+    \multicolumn{2}{@{}l}{\textbf{Evolution (NEAT)}} \\
+    Population & 300 genomes \\
+    Initial network & no connections \\
+    Add / remove a connection & 0.5 / 0.2 \\
+    Add / remove a node & 0.2 / 0.2 \\
+    Enable or disable a connection & 0.01 \\
+    Initial weights & $\mathcal{N}(0,1)$, limits $\pm 30$ \\
+    Weight mutation & change 0.8 (sd 1.0), replace 0.1 \\
+    Bias mutation (ANN only) & change 0.7 (sd 0.5), replace 0.1 \\
+    Species distance & threshold 3.0, coefficients 1.0 (genes) and 0.5 (weights) \\
+    Stagnation & 20 generations, 2 best species protected \\
+    Reproduction & best 20\% of each species, 2 elites, minimum size 2 \\
+    \midrule
+    \multicolumn{2}{@{}l}{\textbf{Spiking neuron}} \\
+    Leak / threshold & 0.9 / 1 \\
+    \midrule
+    \multicolumn{2}{@{}l}{\textbf{R-STDP}} \\
+    Initial learning rate & $\mathcal{N}(0.1,0.1)$, limits 0 and 1 \\
+    Learning rate mutation & change 0.2 (sd 0.05), replace 0.02 \\
+    Trace / eligibility decay & 0.8 / 0.95 \\
+    Reward scale / expected reward update & 15 / 0.05 \\
+    \midrule
+    \multicolumn{2}{@{}l}{\textbf{Training}} \\
+    Games per genome & 3, each starting after 0 to 30 idle frames \\
+    Extra check & at least 6 of 8 games won \\
+    Maximum number of generations & 500 (Section~\ref{sec:exp-stages}) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Statistical analysis}
+\label{sec:exp-statistics}
+
+The unit of analysis is the training run, not the game. The 31 games of a winner come from the same network, so they are averaged into a single value. Each group therefore has five values, or ten for R-STDP once the runs of stage 6 are added. The results are reported as mean and standard deviation.
+
+Groups are compared with the two-sided Mann--Whitney U test~\cite{mann1947}, which does not assume a normal distribution. In the final comparison, each pair answers one question: SNN against ANN (the neuron model), Control against SNN (the choice of action), R-STDP against Control (the learning) and R-STDP against ANN (the complete system). The size of each difference is measured with Cliff's delta~\cite{cliff1993}, which goes from $-1$ to $1$. A value of 0 means that neither group tends to be higher, and $\pm 1$ means that all the values of one group are higher than those of the other.
+
+The learning ablation and the lifelong test (Section~\ref{sec:design-evaluation}) compare the same winner under two conditions, so they use the Wilcoxon signed-rank test for paired data~\cite{wilcoxon1945}.
+
+A difference is considered significant when $p < 0.05$. With so few runs, the tests can only detect large differences. The smallest possible p-value is 0.008 for the Mann--Whitney test with five runs per group, and 0.0625 for the Wilcoxon test with five pairs, which is why R-STDP needs ten runs. A result that is not significant does not prove that two groups are equal. The p-values are not corrected for the number of tests, so an isolated significant result must be read with caution. \textbf{<- decide on a correction when all the results are ready}
+
+Finally, the group means over the 31 starts are used to decide whether a spiking agent has a performance comparable to that of the ANN, the baseline of Chapter~\ref{ch:introduction}. A spiking group is comparable if it reaches at least 90\% of the completion rate and 90\% of the distance of the ANN, and needs at most 110\% of its frames in the games won. These limits were chosen for this project in October, before the final comparison, as the loss of performance that would be acceptable in exchange for a lower energy consumption. If the ANN does not win any game, only the distance can be compared. In the development stages, the groups of stages 2 and 3 are compared with the ANN of stage 1, which was trained under different conditions, so those comparisons are only indicative.

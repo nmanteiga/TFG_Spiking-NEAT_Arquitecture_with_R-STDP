@@ -1,0 +1,256 @@
+\chapter{Design and Implementation}
+\label{ch:design}
+
+This chapter describes how the system was designed and implemented. Throughout the design, the groups differ in one element at a time, so that any difference in performance or energy can be attributed to that element. Section~\ref{sec:design-overview} gives an overview of the system and of the two learning processes that act on it: evolution across generations and R-STDP within each game. Sections~\ref{sec:design-environment} to~\ref{sec:design-networks} describe the components of the agent: the game environment, the encoding of the observations, and the conventional and spiking networks. Section~\ref{sec:design-rstdp} explains the implementation of R-STDP, and Section~\ref{sec:design-training} the training program shared by all the groups. Finally, Section~\ref{sec:design-energy} presents the model used to estimate the energy of the networks, Section~\ref{sec:design-evaluation} the tests used to evaluate the trained agents, and Section~\ref{sec:design-cheap} a variant of R-STDP that reduces the cost of learning. The experiments carried out with this system are described in Chapter~\ref{ch:experiment}. The code is available in the repository linked in the Introduction, and the file that implements each part is given in parentheses.
+
+\section{System overview}
+\label{sec:design-overview}
+
+The system was implemented entirely in Python. It is organised as a closed loop between the game and the agent (Figure~\ref{fig:design-overview}), built from four components: the game environment, the observation encoding, the neural network and the action selection. The environment is the Super Mario Bros emulator, which produces the game one frame at a time and accepts one of the 12 button combinations of its \texttt{COMPLEX\_MOVEMENT} action set. Each frame is reduced to a $13 \times 13$ grid and encoded as binary spikes, which are fed into a spiking network of Leaky Integrate-and-Fire (LIF) neurons. The activity of the output neurons determines which button combination the agent presses. The emulator then advances to the next frame, and the loop repeats until the game ends. The conventional NEAT agent used as the baseline (ANN) shares the same environment and encoding, but replaces the spiking network with a non-spiking one (Section~\ref{sec:design-networks}).
+
+Two learning processes act on this loop, on different time scales. Across generations, NEAT evolves a population of genomes: each genome is turned into a network, plays the level, and is scored according to the reward it collects and whether it reaches the flag. Within a game, R-STDP adjusts the synaptic weights after every frame according to the reward received, so that the agent can adapt its choice of buttons while it plays. NEAT thus provides the structure and initial weights of the network, the spiking neurons translate the game into spikes and the spikes into actions, and R-STDP refines the weights during play.
+
+NEAT, spiking neurons and R-STDP were chosen for the following reasons. NEAT is used to grow the networks, and as the baseline, because it needs neither gradients nor labelled data, only the fitness of each game, and because its authors report, on the XOR problem and on double pole balancing, that it was more efficient than the earlier neuroevolution methods they compared it with~\cite{stanley2002}. It is also the algorithm of the MarI/O demonstration that inspired this project~\cite{sethbling2015mario}. Standard NEAT, however, uses continuous neurons, so every connection costs a multiplication and an addition in every frame, even when its input is close to zero. This is a problem for devices with a tight energy budget, and it is the reason for replacing them with spiking neurons. Finally, in standard NEAT the weights only change through random mutations between generations. R-STDP is added so that they can also be adjusted during a game, using the reward and only information that is local to each connection.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{imaxes/metodologia1.jpg}
+    \caption[System overview]{Overview of the system. The inner loop runs every frame: the emulator frame is encoded as 169 binary spikes, the spiking network chooses one of the 12 button combinations, and the reward updates the weights through R-STDP (R-STDP groups only). The outer loop runs every generation: NEAT builds each network from a genome and receives its fitness at the end of each game.}
+    \label{fig:design-overview}
+\end{figure}
+
+\section{Environment}
+\label{sec:design-environment}
+
+The environment is provided by the gym-super-mario-bros package for Python~\cite{gym_super_mario_bros}, which emulates the original NES game. Level 1-1 is used for training. As the first level of the game it is also the simplest: the path forward is easy to follow and there are few enemies, although there are still several places where Mario can fall or be hit by an enemy. Level 1-2 is used only for testing. It is an underground level with a black background that looks very different from 1-1, so it shows whether the agent has learned general skills, such as moving through a level and avoiding dangerous situations, or only the layout of level 1-1.
+
+Each step of the environment corresponds to one frame of the game. At every step the agent receives the current frame, a colour image of $256 \times 240$ pixels, and must answer with an action, which the environment translates into a controller command such as moving right, moving left or jumping. The agent uses the \texttt{COMPLEX\_MOVEMENT} action set, which contains 12 actions built from combinations of the buttons of the original NES controller (Table~\ref{tab:complex-movement}).
+
+\begin{table}[htbp]
+  \centering
+  \caption{The 12 actions of \texttt{COMPLEX\_MOVEMENT}. On the NES controller, A jumps and B runs.}
+  \label{tab:complex-movement}
+  \begin{tabular}{@{}rll@{}}
+    \toprule
+    \# & Buttons & Action \\
+    \midrule
+    0  & none          & Do nothing \\
+    1  & right         & Walk right \\
+    2  & right + A     & Jump right \\
+    3  & right + B     & Run right \\
+    4  & right + A + B & Running jump right \\
+    5  & A             & Jump \\
+    6  & left          & Walk left \\
+    7  & left + A      & Jump left \\
+    8  & left + B      & Run left \\
+    9  & left + A + B  & Running jump left \\
+    10 & down          & Crouch or enter a pipe \\
+    11 & up            & Climb a vine \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The environment computes a reward at every frame from Mario's movement. The reward is positive when Mario moves right, that is, forward through the level, and negative when he moves left. A small penalty is also applied as the in-game clock runs down, which rewards moving through the level quickly, and a large penalty is applied when Mario dies. The reward of each frame is clipped to the range from $-15$ to $+15$, so a death gives the lowest possible reward. Besides the reward, two values are read from the game: Mario's horizontal position and whether he has reached the flag at the end of the level. A game ends when Mario dies or reaches the flag. In addition, an anti-stuck rule ends the game when Mario has not gone beyond his furthest position for 250 frames, for example when he is stuck against a pipe, so that no time is wasted on games that make no progress.
+
+Finally, a game can start after a number of idle frames. Because the emulator is deterministic, a game started in exactly the same way always unfolds identically, so an agent could succeed simply by memorising a fixed sequence of buttons. To prevent this, Mario can be kept still for between 0 and 30 frames before the agent takes control, while the enemies keep moving, so each number of idle frames produces a slightly different situation. These idle starts are used in training and in the 31-start robustness test described in Section~\ref{sec:design-evaluation}.
+
+\section{Observation encoding}
+\label{sec:design-encoding}
+
+The encoding (\texttt{preprocessing\_module.py}) turns each $256 \times 240$ frame from the emulator into the binary inputs of the network (Figure~\ref{fig:design-encoding}). First, the top 32 rows of pixels are removed. They contain the score bar, which shows the points, coins, world and remaining time, information that the agent does not need to play the level. This leaves a play area of $256 \times 208$ pixels. Next, the background colour is identified as the most common colour of the play area: light blue in level 1-1 and black in level 1-2. Every pixel of a different colour is treated as part of an object, such as the ground, a pipe, a block, an enemy or Mario himself, while the background is ignored for the reasons given below. The play area is then divided into a $13 \times 13$ grid, so each cell covers about $20 \times 16$ pixels. The size of the grid was taken from MarI/O~\cite{sethbling2015mario}, which also uses a $13 \times 13$ grid as input. The difference is that MarI/O reads the tiles directly from the memory of the game, whereas the agent in this work reads the pixels of the screen. Finally, a cell is active when more than 20\% of its pixels belong to objects, so that a few stray pixels at the edge of a cell do not activate it. This value was chosen once and not tuned further. The result is a vector of 169 binary values.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{imaxes/metodologia2.png}
+    \caption[Observation encoding]{Observation encoding of a frame from level 1-1 (top) and level 1-2 (bottom). Left: the game frame, with the score bar removed and the $13 \times 13$ grid drawn over the play area. Right: the resulting 169 binary inputs (black = active). Because the background is ignored, the ground, blocks, enemies and Mario are encoded in the same way in both levels despite their different colours.}
+    \label{fig:design-encoding}
+\end{figure}
+
+The same 169 values are given to both kinds of network, but they are used differently. In the ANN they are ordinary numerical inputs: at every frame, every connection of the network is computed, including those that come from inputs equal to 0. In the SNN, each active cell emits a spike in that frame and each inactive cell stays silent. Only spikes are transmitted through the connections, so a silent input causes no work in the network. Measured over the evaluation games of all the agents, about 29\% of the inputs are active in an average frame of level 1-1 (about 49 of 169), and 31\% in level 1-2, so in any given frame most of the input connections are silent.
+
+This design is the result of a problem found in the early stages of testing. In the first version of the encoding, the whole frame, score bar included, was converted to greyscale, and a cell was active when its average brightness was above 50\%. The light-blue sky of level 1-1 is just above this threshold, while the orange ground is just below it, so the encoding was almost inverted. For the frame shown in Figure~\ref{fig:design-encoding}, the first version activates 145 of the 169 cells, mostly sky, and leaves most of the ground silent. Level 1-2 showed the opposite problem: its black background and its dark ground both fall below the threshold, so only 12 cells are active in the same frame. The meaning of a spike therefore changed from one level to the other, which made level 1-2 unsuitable as a test of what the agent had learned in level 1-1. Ignoring the background solved this problem. The current version activates a cell whenever ``something is there'', so the same objects are encoded in the same way regardless of the colours of the level.
+
+The same encoding is used for every group, ANN and SNN alike, so the comparison between them is fair. Binary inputs also suit spiking networks well, since each cell maps directly to either one spike or no spike. The encoding does, however, have three limitations. First, all objects look the same: a Goomba and a brick are both simply ``something is here'', and the agent has to tell them apart by their position and movement. Second, the grid is coarse: a Goomba, which measures about $16 \times 16$ pixels, fills roughly one cell. Third, decorative scenery, such as clouds, bushes and hills, is also encoded as objects (Figure~\ref{fig:design-encoding}), although it does not affect Mario.
+
+\section{Networks}
+\label{sec:design-networks}
+
+All the networks in this project share the same basic structure. They have 169 input neurons, one for each cell of the $13 \times 13$ grid described in Section~\ref{sec:design-encoding}, and 12 output neurons, one for each action in Table~\ref{tab:complex-movement}. At the start of evolution there are no hidden neurons and no connections. Following the principles of NEAT described in Chapter~\ref{ch:background}, connections and hidden neurons are added by mutation, so every network grows from this minimal structure. Recurrent connections are allowed, so a neuron can feed back into itself or into neurons earlier in the network. The weight of each connection is limited to the range from $-30$ to $+30$.
+
+The ANN, which corresponds to standard NEAT, uses the recurrent network module of neat-python~\cite{neat_python}, a widely used Python implementation of NEAT. Each neuron adds up its inputs, each multiplied by the weight of its connection, together with a bias, and passes the sum through a sigmoid function, which gives a value between 0 and 1. The values are therefore continuous rather than binary. The network is updated once per frame: each neuron computes its new value from the current inputs and from the values that the other neurons had in the previous frame. The action is the output neuron with the highest value.
+
+The SNN, which corresponds to Spiking-NEAT, replaces every neuron with a Leaky Integrate-and-Fire (LIF) neuron~\cite{gerstner2014} (\texttt{models/\allowbreak lif\_\allowbreak neuron.py}, \texttt{models/\allowbreak spiking\_\allowbreak network.py}). The network is also updated once per frame, and at each frame every neuron goes through four steps (Figure~\ref{fig:design-lif}). First, it integrates: the weights of the connections whose source neuron has spiked are added to its membrane potential. Second, the potential is clamped so that it cannot fall below 0. Third, it leaks: the potential is multiplied by 0.9, a value chosen after a few tests. Finally, it fires: if the potential is 1 or more, the neuron emits a spike and its potential is reset to 0. The process then repeats in the next frame.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{imaxes/metodologia3.png}
+    \caption[Behaviour of one LIF neuron]{One LIF neuron of the SNN (threshold 1, leak factor 0.9) over 25 frames, for an illustrative sequence of inputs. Top: the sum of the weights of the spikes that arrive in each frame. Bottom: the membrane potential after the leak. Weak inputs add up until the threshold is reached (frame 5). Without input, the potential leaks away (frames 11--13). An inhibitory input cannot push it below 0 (frame 14). A single strong input makes the neuron fire at once (frame 16), and inputs that are too weak leave it below the threshold (frames 19--24).}
+    \label{fig:design-lif}
+\end{figure}
+
+Three further details complete the spiking network. First, spikes from the input cells reach their targets in the same frame, but spikes from any other neuron reach them in the next frame. This one-frame delay acts like the conduction delay of a biological axon, and it means that the result does not depend on the order in which the neurons are updated. Second, a connection is only processed when its source neuron has spiked. Each such step is a synaptic operation, the quantity on which the energy model of Section~\ref{sec:design-energy} is built. Third, the spiking network uses neither biases nor an activation function: the only state of a neuron is its membrane potential.
+
+The action can be read from the output neurons in two ways. With the spike readout, used by the SNN group, the action is the output neuron that spiked in the current frame. If no output neuron spikes, the agent takes action 0 and does nothing, and if several spike in the same frame, the one with the lowest number wins. With the potential readout, used by the Control and R-STDP groups, the action is the output neuron with the highest membrane potential, measured after the leak and before the reset. The membrane potential reflects the input that a neuron has accumulated even when it is below the threshold~\cite{gerstner2014}, so this readout always gives a graded choice, even in frames in which no output neuron spikes.
+
+The Control group uses the SNN with the potential readout and no learning. It has the same genome as the R-STDP group, including the learning-rate gene, but its network ignores that gene. Comparing the Control and R-STDP groups therefore isolates the effect of learning from the effect of the readout, which is essential for the evaluation and the ablations in Chapter~\ref{ch:results}. Each step of the resulting ladder, ANN $\rightarrow$ SNN $\rightarrow$ Control $\rightarrow$ R-STDP, changes one element at a time: the neuron model, then the readout, and finally learning during play.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Share of frames with no output spike and with two or more output spikes, for the five winners of each group, over the 31 games of the robustness test on level 1-1 (mean over the winners, range in brackets).}
+  \label{tab:design-readout}
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Group (readout) & No output spike & Two or more output spikes \\
+    \midrule
+    SNN (spike)         & 10.0\% (1.8--28.8) & 35.5\% (8.6--64.3) \\
+    Control (potential) & 6.8\% (0.0--28.3)  & 63.1\% (3.9--93.2) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The choice of readout has measurable consequences (Table~\ref{tab:design-readout}). Over the 31 games of the robustness test on level 1-1, the five SNN winners had no output spike in 10\% of the frames on average, and two or more output spikes in 35\%. In about 45\% of the frames, therefore, the spike readout did not take the action from a single spiking output, but from its fixed rule. This is not necessarily harmful: the SNN winners still reached the flag in many of their games, and evolution may even have exploited the rule, since the actions that move right have low numbers and therefore win most ties. For R-STDP, however, it matters. The reward is credited only to the output that was chosen (Section~\ref{sec:design-rstdp}), so with the spike readout almost half of the rewards would go to an output that the network did not really choose: action 0 when no output spiked, or the lowest-numbered one in a tie. The potential readout avoids this problem. Two or more outputs spike in 63\% of the frames of the Control winners on average, but their membrane potentials still separate them, so the chosen output is always the one that the network drives most strongly.
+
+\section{R-STDP}
+\label{sec:design-rstdp}
+
+The implementation of R-STDP (\texttt{models/\allowbreak spiking\_\allowbreak network.py}) relies on the three ingredients described in Section~\ref{sec:rstdp}: traces, which keep a short memory of the recent spikes of each neuron, eligibility, a per-connection record of whether the connection took part in a firing in which the presynaptic spike came before the postsynaptic one, and dopamine, a signal that indicates whether the reward was better or worse than expected. All three change from frame to frame. Each game starts from the weights encoded in the genome, and whatever is learned during the game is lost when it ends. This is the Baldwinian setting, which is discussed at the end of this section.
+
+Two kinds of traces are kept. Every node that sends spikes through a connection has a presynaptic trace, and every neuron that receives them has a postsynaptic trace, while nodes without connections have no trace. A spike sets the trace to 1, and the trace then fades by a factor of 0.8 per frame, which gives a memory of about five frames. The eligibility, in turn, has one value per connection, which fades by a factor of 0.95 per frame, giving a memory of about 20 frames. The eligibility changes in two ways. In potentiation, when the receiving neuron fires, the presynaptic trace is added to the eligibility, since the connection helped to cause the spike. In depression, when a presynaptic spike arrives, the postsynaptic trace is subtracted, since the receiving neuron had already fired and the connection did not cause that spike. If the presynaptic spike arrives in the same frame in which the neuron fires, it is counted as having caused the spike, so it produces potentiation and not depression.
+
+As described in Section~\ref{sec:design-environment}, the reward of each frame lies between $-15$ and $+15$. It is divided by 15, so that it lies between $-1$ and $+1$. The dopamine is the difference between this reward and the expected reward, which is a running average of the rewards received so far: after each frame it moves 5\% of the way towards the new reward. The dopamine is therefore positive when things go better than usual and negative when they go worse. The weights are then updated with the rule
+\begin{equation}
+    w \leftarrow w + \eta \, d \, e,
+    \label{eq:rstdp-update}
+\end{equation}
+where $\eta$ is the learning rate, $d$ the dopamine and $e$ the eligibility of the connection. Among the connections into the output neurons, only those into the output of the chosen action are updated, as explained in Section~\ref{sec:design-networks}, while the connections into hidden neurons are all updated. Finally, the sign of a weight never changes: a positive weight can become stronger or weaker, but it stays between 0 and 30, and a negative weight stays between $-30$ and 0. Figure~\ref{fig:design-rstdp} shows these steps for a single connection.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\textwidth]{imaxes/metodologia4.png}
+    \caption[R-STDP on a single connection]{R-STDP on a single connection A, computed with the same code as the agents (illustrative inputs, with a learning rate of 0.3 so that the changes are visible). Top: the spikes of A and of the receiving neuron, and their traces. In frames 2--3, A fires before the neuron, so the eligibility rises (potentiation), and the better-than-expected reward of frame 6 strengthens the connection. In frame 14 another input makes the neuron fire and A arrives one frame later, so the eligibility becomes negative (depression), and the reward of frame 18 weakens the connection. After each reward the expected reward rises, so the following frames without reward give a small negative dopamine, which slowly moves the weight back.}
+    \label{fig:design-rstdp}
+\end{figure}
+
+In addition, the genome has an extra gene: the learning rate (\texttt{models/\allowbreak rstdp\_\allowbreak genome.py}). Evolution treats it in the same way as a weight: it starts with a random value, a child inherits it from one of its two parents, and it is mutated slightly in each generation. Its value can range from 0 to 1. A learning rate of 0 switches learning off, and the network then does no plasticity work at all. Evolution therefore decides not only how much the agent learns while playing, but also whether it learns at all.
+
+Two design decisions keep this computation efficient. First, traces and eligibilities below 0.0001 are set to exactly 0 and skipped, so that values that have practically faded away no longer cost any work. Second, the traces are computed lazily. In the first version, every trace was faded in every frame, even when nothing read it. Since the value of a trace depends only on how many frames ago its node last spiked, each trace now stores the frame of its last spike, and its value is looked up in a precomputed table when it is read. This produces exactly the same games with 75\% fewer trace operations, and only the trace lookups that actually happen are counted in the energy model (Section~\ref{sec:design-energy}).
+
+Two variants of R-STDP were tested: Baldwinian and Lamarckian. In the Baldwinian variant, which is the main design of this project, the weights learned during a game are discarded when it ends, so children inherit the original weights of the genome, and evolution only sees the effect of learning through the fitness it produces. In the Lamarckian variant, evaluated as an ablation, the weights learned in the last game are written back into the genome, so children inherit them. One detail of the Lamarckian implementation is important: the fitness of a genome is earned with the weights it had before learning. The winner is therefore saved with the weights it played with, and not with the ones it learned afterwards. The results of both variants are compared in Chapter~\ref{ch:results}.
+
+\section{Training}
+\label{sec:design-training}
+
+All four groups (ANN, SNN, Control and R-STDP) are trained by the same program, \texttt{train\_common.py}, with the same protocol, so that the results of the groups differ only in their network. The program is built on the population class of neat-python~\cite{neat_python}, with 300 genomes per generation. The fitness of one game is the sum of the rewards collected during the game, plus a bonus of 100\,000 if Mario reaches the flag, and the fitness of a genome is the average over the games it plays. Algorithm~\ref{alg:play-game} summarises one game.
+
+\begin{algorithm}[htbp]
+\caption{Playing one game}
+\label{alg:play-game}
+\begin{algorithmic}[1]
+\Require genome $g$, number of idle frames $n$
+\Ensure fitness $f$ of the game, and whether the flag was reached
+\State build a fresh network from $g$ \Comment{weights from the genome}
+\State reset the emulator and do nothing for $n$ frames
+\State $f \gets 0$, \ $x_{\max} \gets 0$, \ $s \gets 0$ \Comment{$s$: frames without progress}
+\Repeat
+    \State $o \gets$ encoding of the current frame \Comment{169 binary inputs}
+    \State run the network for one frame on $o$
+    \State $a \gets$ action given by the readout
+    \State apply $a$ in the emulator and obtain the reward $r$ and Mario's position $x$
+    \If{the group is R-STDP}
+        \State update the weights with $r$ and $a$ \Comment{Equation~\ref{eq:rstdp-update}}
+    \EndIf
+    \State $f \gets f + r$
+    \If{Mario has reached the flag}
+        \State $f \gets f + 100\,000$
+    \EndIf
+    \If{$x > x_{\max}$}
+        \State $x_{\max} \gets x$, \ $s \gets 0$
+    \Else
+        \State $s \gets s + 1$
+    \EndIf
+\Until{Mario dies, reaches the flag, or $s > 250$}
+\State \Return $f$ and whether the flag was reached
+\end{algorithmic}
+\end{algorithm}
+
+In each generation, three starts are drawn, each a number of idle frames between 0 and 30 (Section~\ref{sec:design-environment}), and the same three starts are used by every genome of the generation. In this way, no genome obtains a higher fitness than the others just because it was given easier games. Eight further starts, different from the first three, are kept for the check described below. New starts are drawn in every generation, so the population cannot learn to win by memorising a sequence of buttons. The starts are drawn with a random generator of their own, seeded with the seed of the run and the number of the generation. This makes the run reproducible, gives the same starts when an interrupted run is resumed, and leaves the random choices of NEAT untouched.
+
+A run stops in one of two situations. The first is reaching the maximum number of generations, 500, a limit set to keep the duration of the runs manageable (Section~\ref{sec:exp-stages}). In that case, the winner of the run is the best genome of the last generations, since the fitness of the surviving genomes is measured again in every generation with new starts. The second is that a genome solves the level. A genome reaches the fitness threshold of 100\,000 only when it reaches the flag in all three of its games. It then plays the eight check starts and must win at least six of them, that is, 75\%, to be considered solved, in which case the run ends. Otherwise, its fitness becomes the average over all 11 games, which reflects what it is really worth, and the run continues. The check ensures that a genome is not declared solved because it was lucky with three particular starts, so that a solved agent should also win most of the 31 starts of the robustness test. Algorithm~\ref{alg:eval-generation} summarises how one generation is evaluated.
+
+\begin{algorithm}[htbp]
+\caption{Evaluating one generation}
+\label{alg:eval-generation}
+\begin{algorithmic}[1]
+\Require population $P$ of 300 genomes, generation number $t$, seed of the run
+\State draw 11 different starts from $\{0, \dots, 30\}$ with a generator seeded by the seed and $t$
+\State $T \gets$ the first 3 starts, \ $C \gets$ the other 8 \Comment{training and check starts}
+\For{each genome $g$ in $P$}
+    \State play one game from each start in $T$ \Comment{Algorithm~\ref{alg:play-game}}
+    \State $\mathrm{fitness}(g) \gets$ mean fitness of the 3 games
+    \If{$\mathrm{fitness}(g) \geq 100\,000$} \Comment{all 3 games won}
+        \State play one game from each start in $C$
+        \If{at least 6 of the 8 games were won}
+            \State mark $g$ as solved \Comment{the run ends}
+        \Else
+            \State $\mathrm{fitness}(g) \gets$ mean fitness of all 11 games
+        \EndIf
+    \EndIf
+\EndFor
+\State if no genome is solved, NEAT creates the next generation by selection, crossover and mutation
+\end{algorithmic}
+\end{algorithm}
+
+Since a run can last several days, the program is prepared to survive interruptions. Every 10 generations, NEAT saves a checkpoint with the whole population and the state of its random generator, so that an interrupted run can be resumed from its last checkpoint and a given generation can be inspected later. In addition, a log file records a summary of every generation: the best and average fitness, the size of the best network, the species and the time taken. The script \texttt{run\_batch.sh} launches the runs of a batch in parallel. It skips the runs that have already finished and resumes the interrupted ones, so after a power cut or a reboot it is enough to launch it again.
+
+Finally, each run measures and saves its results. The energy consumed by the training is measured with CodeCarbon~\cite{codecarbon}, which reads the energy counter of the processor (RAPL) when it is available, or otherwise estimates the energy from the processor's load, and converts the energy into CO$_2$ emissions using the carbon intensity of the Spanish electricity grid. The measurement is saved after every generation, so a crash loses at most one generation of data. At the end of the run, two files are written: \texttt{winner.pkl}, with the best genome found during the whole run, and \texttt{run\_summary.json}, with the number of generations, whether the run was solved, the training time and CPU time, the energy in kWh, the CO$_2$ emissions and, for the R-STDP group, the learning rate of the winner. This measured energy of training should not be confused with the estimated energy of a network playing one game, which is described in Section~\ref{sec:design-energy}.
+
+\section{Energy model <- come back when the rtos are done}
+\label{sec:design-energy}
+
+The energy estimated in this project is the energy of the network while it plays, not the energy of training measured in Section~\ref{sec:design-training}. This is the relevant quantity for an agent deployed in the real world, such as a robot that acts and keeps learning as it goes. Following Section~\ref{sec:energy-estimation}, only arithmetic operations are counted (\texttt{energy\_model.py}), with the 45-nm, 32-bit floating-point costs of Horowitz~\cite{horowitz2014computing}: $E_{\mathrm{MAC}} = 4.6\,\mathrm{pJ}$ for a multiply-accumulate and $E_{\mathrm{add}} = 0.9\,\mathrm{pJ}$ for an addition.
+
+In the ANN, every enabled connection costs one MAC per frame and every neuron costs one addition per frame for its bias, while the cost of the sigmoid is set to 0 by default, which favours the ANN. In the SNN, every synaptic operation, that is, every spike sent through a connection, costs one addition, and every neuron costs one membrane update per frame, priced as a MAC because the leak is a multiplication, which is a conservative choice. The encoding is the same for both networks (Section~\ref{sec:design-encoding}), so it is not counted in either of them. With R-STDP, every plasticity operation (an eligibility fade, a potentiation or depression, or a weight update) and every trace lookup also costs one MAC, again conservatively, and these operations are only counted when they actually happen (Section~\ref{sec:design-rstdp}). Over a game of $F$ frames, the energy of each network is therefore
+\begin{equation}
+    E_{\mathrm{ANN}} = F \left( N_{\mathrm{conn}}\, E_{\mathrm{MAC}} + N_{\mathrm{neur}}\, E_{\mathrm{add}} \right),
+    \label{eq:energy-ann}
+\end{equation}
+\begin{equation}
+    E_{\mathrm{SNN}} = N_{\mathrm{SynOp}}\, E_{\mathrm{add}} + F\, N_{\mathrm{neur}}\, E_{\mathrm{MAC}} + \left( N_{\mathrm{plast}} + N_{\mathrm{trace}} \right) E_{\mathrm{MAC}},
+    \label{eq:energy-snn}
+\end{equation}
+where $N_{\mathrm{conn}}$ is the number of enabled connections, $N_{\mathrm{neur}}$ the number of neurons (hidden and output), $N_{\mathrm{SynOp}}$ the number of synaptic operations, and $N_{\mathrm{plast}}$ and $N_{\mathrm{trace}}$ the numbers of plasticity operations and trace lookups, which are zero for the networks without R-STDP.
+
+The operations are counted by the network itself during the evaluation game of each winner, a single deterministic game from the start without idle frames, with every counter starting at 0. The total is divided by the number of frames, so that the result is an energy per frame and agents that play longer games are not penalised. Since the result depends on these assumptions, five sensitivity variants are also computed: the sigmoid costs 5 or 10 MACs, the ANN connections that come from the binary inputs cost an addition instead of a MAC, the SNN pays for its own encoding, and a plasticity operation costs two MACs. The results of the default model and of these variants are reported in Chapter~\ref{ch:results}.
+
+\section{Evaluation}
+\label{sec:design-evaluation}
+
+After training, the winner of each run is replayed by a separate evaluation program (\texttt{eval.py}). It first plays one evaluation game from the start of the level, without idle frames, until Mario dies, gets stuck or reaches the flag. This is the game from which the energy of Section~\ref{sec:design-energy} is estimated. However, since the emulator is deterministic, an agent can win this game simply by memorising a fixed sequence of buttons, or by being lucky with this particular start. For this reason, the winners of every group also take a robustness test with 31 starts: the winner plays one game after each number of idle frames from 0 to 30, each time with a fresh network built from its genome. The test measures the completion rate, the average distance reached and the number of frames needed in the games that were won, so it shows whether the agent has really learned to play rather than memorised one game. The same tests are also run on level 1-2, which the agents never see during training, to measure whether what they learned transfers to a new level.
+
+Two further tests evaluate R-STDP. In the learning ablation, the same winner plays the same 31 starts with R-STDP switched off and the same readout. Since each game can be compared with its counterpart with learning, this paired comparison answers whether the agent really relies on its learning. In the lifelong test, a single network plays the 31 starts one after another, in a fixed shuffled order, and keeps its learned weights and its expected reward from one game to the next. Only the state of the neurons, the spikes, the traces and the eligibility are reset between games. This test answers whether learning builds up across games or drifts away. Table~\ref{tab:design-tests} summarises all the tests.
+
+\begin{table}[htbp]
+  \centering
+  \small
+  \caption{Tests run on the winner of each training run.}
+  \label{tab:design-tests}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}X@{}}
+    \toprule
+    Test & Games & Network & Question \\
+    \midrule
+    Evaluation game & 1 (no idle frames) & Fresh from the genome & Energy per frame (Section~\ref{sec:design-energy}) \\
+    Robustness & 31 (0--30 idle frames) & Fresh in every game & Does it win from different starts? \\
+    Level 1-2 & 1 + 31 & Fresh in every game & Does it transfer to an unseen level? \\
+    Learning ablation (R-STDP) & 31 & Fresh, learning off & Does it rely on its learning? \\
+    Lifelong (R-STDP) & 31, shuffled order & One network that keeps its weights & Does learning build up or drift? \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\section{Low-cost learning <- to be filled after stage 6}
+\label{sec:design-cheap}
+
+% To write when stage 6 is finished: the "cheap learning" group (learning gated so that it only runs when it is
+% useful, and evolution choosing which synapses are plastic), why it was designed (plasticity was ~41% of the
+% R-STDP energy in stage 3), how it is implemented (file names in parentheses), and whether it adds any new kind of
+% operation to the energy model of Section 5.7. Also add it to the group ladder in Section 5.4 if it becomes a group.
